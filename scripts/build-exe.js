@@ -110,17 +110,19 @@ async function buildBlob() {
     '\n== ws ==\n',
     await readFile(path.join(ROOT, 'node_modules', 'ws', 'LICENSE')),
   ].join('\n'));
+  // The blob records these paths. Relative ones make every machine build the same file.
   await writeFile(files.config, JSON.stringify({
-    main: files.main,
-    output: files.blob,
+    main: 'main.cjs',
+    output: 'game.blob',
     disableExperimentalSEAWarning: true,
-    assets: { 'index.html': files.page, 'licenses.txt': files.licenses },
+    assets: { 'index.html': 'index.html', 'licenses.txt': 'licenses.txt' },
   }));
-  execFileSync(process.execPath, ['--experimental-sea-config', files.config], { stdio: 'inherit' });
+  execFileSync(process.execPath, ['--experimental-sea-config', 'sea.json'], { cwd: WORK, stdio: 'inherit' });
   return readFile(files.blob);
 }
 
 await mkdir(WORK, { recursive: true });
 const [node, blob] = await Promise.all([downloadNode(), buildBlob()]);
-await writeFile(OUTPUT, await embed(node, blob));
-console.log(`Wrote ${path.relative(process.cwd(), OUTPUT)}`);
+const program = await embed(node, blob);
+await writeFile(OUTPUT, program);
+console.log(`Wrote ${path.relative(process.cwd(), OUTPUT)}, SHA-256 ${createHash('sha256').update(program).digest('hex')}`);
