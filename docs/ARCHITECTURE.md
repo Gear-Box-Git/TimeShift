@@ -7,7 +7,7 @@ Plain ES modules, no build step. The browser loads the same files Node runs.
 | `src/sim/` | Deterministic simulation. Pure, integer-only, shared by every other part. |
 | `src/client/` | Browser: menus, keyboard, canvas renderer, sound, local mode. |
 | `src/net/` | Wire protocol and the LAN client session (prediction and rollback). |
-| `server/` | Node host: serves the files, runs the authoritative simulation over WebSocket. |
+| `server/` | Node host: serves the files, runs the authoritative simulation over WebSocket. `index.js` is `npm start`; `windows.js` is the entry point of `TimeShift.exe`. |
 
 ## Sessions
 

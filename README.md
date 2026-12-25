@@ -16,7 +16,15 @@ Open <http://localhost:3000>.
 - **One keyboard:** choose **Play on this keyboard**.
 - **Two computers:** both choose **Play over LAN**. The second computer opens the network address that `npm start` prints. If it cannot connect, allow Node.js (TCP port 3000) through the host's firewall and check that both are on the same network.
 
-To use another port, run `PORT=3001 npm start` (in PowerShell: `$env:PORT=3001; npm start`).
+### Windows program
+
+`TimeShift.exe` plays both modes without Node.js. Double-click it and keep its text window open while you play. For LAN play, only one computer needs it; the other opens the address it shows in a browser. If Windows asks, allow access on private networks.
+
+The program is not signed, so Windows SmartScreen may warn the first time: choose **More info**, then **Run anyway**. Each CI run attaches a tested build, and `npm run build:exe` makes one.
+
+### Another port
+
+To use another port with `npm start`, run `PORT=3001 npm start` (in PowerShell: `$env:PORT=3001; npm start`).
 
 ## Controls
 
@@ -42,6 +50,7 @@ M mutes the sound. Escape opens the menu. Over LAN, either layout works.
 | --- | --- |
 | `npm test` | Runs all tests |
 | `npm run build` | Writes `dist/time-shift.html`, one file that plays local matches without a server |
+| `npm run build:exe` | Writes `dist/TimeShift.exe` for 64-bit Windows, from any system. Needs Node.js 22 and internet access |
 | `node scripts/balance.js` | Plays bot matches and checks spawn safety; takes a few minutes. Run it after changing the arena or tuning |
 
 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) describes how the code is organised.
