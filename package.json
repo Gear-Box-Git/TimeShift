@@ -1,0 +1,13 @@
+{
+  "name": "time-shift",
+  "version": "1.0.0",
+  "description": "Two-player tactical arena where every round you played comes back as a ghost.",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=20" },
+  "scripts": {
+    "start": "node server/index.js",
+    "test": "node --test tests/*.test.js",
+    "build": "node scripts/build-standalone.js"
+  }
+}
