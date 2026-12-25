@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>Time Shift</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%2317191b'/%3E%3Ccircle cx='12' cy='16' r='7' fill='%23ffb22e'/%3E%3Crect x='17' y='10' width='11' height='12' fill='%235cb5ff'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <main id="menu" class="menu">
+    <div class="menu-grid">
+      <section class="menu-main">
+        <h1>Time Shift</h1>
+        <p class="lede">A two-player duel in ten-second rounds. Every round you play comes back as a ghost and fights beside you.</p>
+        <p class="touch-note">Time Shift needs a keyboard. Open it on a computer to play.</p>
+        <div class="stack">
+          <button id="play-local" class="button primary" type="button">Play on this keyboard</button>
+          <button id="play-lan" class="button" type="button" disabled>Play over LAN</button>
+        </div>
+        <div id="lan-note" class="lan-note" aria-live="polite"></div>
+      </section>
+
+      <figure class="preview"><canvas id="preview" role="img" aria-label="A demonstration match with ghosts"></canvas></figure>
+
+      <section class="rules" aria-label="How to play">
+        <ol>
+          <li>One hit eliminates and scores a point. First to 5 wins.</li>
+          <li>Next round, your ghost repeats your last one exactly, shots included.</li>
+          <li>Up to four ghosts fight for you. Enemy ghosts can eliminate you.</li>
+        </ol>
+      </section>
+
+      <section class="controls" aria-label="Controls">
+        <table>
+          <thead>
+            <tr>
+              <td></td>
+              <th scope="col"><span class="shape p1"></span>Player 1</th>
+              <th scope="col"><span class="shape p2"></span>Player 2</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr><th scope="row">Move</th><td><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd></td><td><kbd>↑</kbd><kbd>←</kbd><kbd>↓</kbd><kbd>→</kbd></td></tr>
+            <tr><th scope="row">Fire</th><td><kbd>F</kbd> or <kbd>Space</kbd></td><td><kbd>K</kbd> or <kbd>Enter</kbd></td></tr>
+            <tr><th scope="row">Hold aim</th><td><kbd>G</kbd></td><td><kbd>L</kbd></td></tr>
+          </tbody>
+        </table>
+        <p class="fine">Hold aim to keep facing one way while you move. Over LAN, either layout works.</p>
+      </section>
+    </div>
+  </main>
+
+  <main id="game" class="game" hidden>
+    <header class="hud">
+      <div class="side p1" data-player="0">
+        <span class="score"><b>0</b><i>/5</i></span>
+        <span class="who"><span class="name"><span class="shape p1"></span><span data-name></span></span><span class="ghosts" role="img"></span></span>
+      </div>
+      <div class="clock"><span id="round"></span><b id="seconds"></b></div>
+      <div class="side p2" data-player="1">
+        <span class="score"><b>0</b><i>/5</i></span>
+        <span class="who"><span class="name"><span class="shape p2"></span><span data-name></span></span><span class="ghosts" role="img"></span></span>
+      </div>
+    </header>
+    <div id="stage" class="stage"><canvas id="arena" role="img" aria-label="Arena"></canvas></div>
+    <footer class="deck">
+      <div class="timeline" role="img" aria-label="Round timeline"><div id="progress"></div><div id="kills"></div></div>
+      <div class="hints">
+        <span id="hint-left"></span>
+        <span class="hint-mid"><span id="latency"></span><span><kbd>Esc</kbd> <span id="esc-label"></span></span><button id="mute" type="button"><kbd>M</kbd> <span></span></button></span>
+        <span id="hint-right"></span>
+      </div>
+    </footer>
+    <div id="overlay" class="overlay" hidden>
+      <div class="panel" role="dialog" aria-modal="true" aria-labelledby="overlay-title">
+        <h2 id="overlay-title"></h2>
+        <div id="overlay-body"></div>
+        <div id="overlay-buttons" class="stack"></div>
+      </div>
+    </div>
+  </main>
+
+  <noscript>Time Shift needs JavaScript.</noscript>
+  <script type="module" src="src/client/main.js"></script>
+</body>
+</html>
