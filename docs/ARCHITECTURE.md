@@ -28,9 +28,11 @@ session.destroy()
 - `localPlayers` is the list of player indexes on this machine: `[0, 1]` locally, `[0]` or `[1]` on LAN.
 - `status` is `{ kind, message, latencyMs, rematchVotes }`. `kind` is one of
   `playing`, `connecting`, `waiting` (for an opponent), `paused` (opponent
-  dropped), `reconnecting` (we dropped), `full`, `ended`. Everything but `playing` is
+  dropped), `reconnecting` (we dropped), `resuming` (everyone is back; `message`
+  counts down a short synchronised delay), `full`, `ended`. Everything but `playing` is
   shown as an overlay with `message`. `latencyMs` is null locally.
   `rematchVotes` is `[bool, bool]`.
+- A LAN client that drops and reconnects receives the state, not the events it missed in between.
 - `ended` is final: the session will not recover and the player returns to the menu.
 
 `src/client/local-session.js` exports `createLocalSession()`.

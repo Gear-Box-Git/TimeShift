@@ -1,10 +1,11 @@
 // Wires menu, session, input, renderer, HUD and sound together.
+import { SEAT_HOLD_MS, SEAT_TOKEN_KEY } from '../net/protocol.js';
 import { PHASE } from '../sim/index.js';
 import { createAudio } from './audio.js';
 import { countdownNumber } from './clock.js';
 import { createDemo } from './demo.js';
 import { createHud, playerName } from './hud.js';
-import { createInput } from './input.js';
+import { createInput, isGameKey } from './input.js';
 import { createLocalSession } from './local-session.js';
 import { ARENA_HEIGHT, ARENA_WIDTH, createRenderer } from './renderer.js';
 
@@ -12,6 +13,9 @@ const $ = (id) => document.getElementById(id);
 // Lets the last elimination land, and keeps a player who is still hammering
 // Enter to fire from starting a rematch by accident.
 const MATCH_OVER_DELAY_MS = 1200;
+// After a panel or the menu opens, game keys do nothing to it until both players
+// have left them alone for this long. Players do not stop mashing at once.
+const QUIET_MS = 700;
 
 const input = createInput();
 const audio = createAudio();
@@ -27,6 +31,7 @@ let escOpen = false; // the pause panel locally, the leave panel on LAN
 let matchOverSince = null;
 let lastCountdown = null;
 let lanAddresses = [];
+let noteTurn = 0; // identifies the latest writer of the LAN note
 let launch = 0; // identifies the latest start, so a slow LAN import cannot revive an old one
 
 window.__timeShift = { get session() { return session; } };
@@ -76,7 +81,9 @@ async function startLan() {
     openGame(createLanSession({ url: `${scheme}://${window.location.host}/ws`, storage: sessionStore() }), true);
   } catch (error) {
     console.error(error);
-    if (id === launch) $('lan-note').textContent = 'LAN play could not start. Reload the page and try again.';
+    if (id !== launch) return;
+    noteTurn++;
+    $('lan-note').textContent = 'LAN play could not start. Reload the page and try again.';
   }
 }
 
@@ -90,7 +97,10 @@ function openMenu() {
   previewRenderer.reset();
   $('game').hidden = true;
   $('menu').hidden = false;
+  $('rejoin-note').hidden = true;
   layout();
+  waitForQuiet();
+  checkLan();
   $(isLan ? 'play-lan' : 'play-local').focus();
 }
 
@@ -118,20 +128,30 @@ function addressList() {
 
 async function checkLan() {
   const note = $('lan-note');
+  const turn = ++noteTurn;
   try {
     if (globalThis.TIME_SHIFT_STANDALONE) throw new Error('No server behind a standalone page');
     const response = await fetch('/api/info', { cache: 'no-store' });
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
     const { addresses } = await response.json();
+    if (turn !== noteTurn) return;
     lanAddresses = addresses.filter((address) => typeof address === 'string');
     $('play-lan').disabled = false;
     if (lanAddresses.length > 0) note.replaceChildren('On the other computer, open', ...addressList());
     else note.textContent = 'No network connection found. Connect to a network to play from another computer.';
   } catch {
+    if (turn !== noteTurn) return;
     const command = document.createElement('kbd');
     command.textContent = 'npm start';
     note.replaceChildren('LAN play needs the game server. Run ', command, ' in the project folder, then open the address it prints.');
   }
+}
+
+/** After a reload in the middle of a LAN match, says how to get back in. */
+function offerRejoin() {
+  if (globalThis.TIME_SHIFT_STANDALONE || !sessionStore().getItem(SEAT_TOKEN_KEY)) return;
+  $('rejoin-note').hidden = false;
+  setTimeout(() => { $('rejoin-note').hidden = true; }, SEAT_HOLD_MS);
 }
 
 // ---- Overlay ---------------------------------------------------------------
@@ -141,6 +161,7 @@ const STATUS_TITLES = {
   waiting: 'Waiting for an opponent',
   paused: 'Opponent disconnected',
   reconnecting: 'Connection lost',
+  resuming: 'Resuming',
   full: 'Match is full',
   ended: 'Match ended',
 };
@@ -192,6 +213,7 @@ function matchOverPanel({ state, localPlayers, status }) {
 /** Which panel covers the arena right now, or null during play. */
 function currentPanel(view, nowMs) {
   const { kind, message } = view.status;
+  if (escOpen && (kind !== 'playing' || view.state?.phase === PHASE.MATCH_OVER)) setEscOpen(false);
   if (kind !== 'playing') {
     const showAddresses = kind === 'waiting' && lanAddresses.length > 0;
     return {
@@ -228,17 +250,28 @@ function currentPanel(view, nowMs) {
 }
 
 let panel = null;
+let panelOpenedAt = -Infinity;
+let quietUntil = -Infinity;
+
+const waitForQuiet = () => { quietUntil = performance.now() + QUIET_MS; };
+const panelGroup = (item) => item?.key.split(':')[0];
 
 function showPanel(next) {
   const changed = next?.key !== panel?.key;
+  const opened = next && panelGroup(next) !== panelGroup(panel);
   const refreshed = next?.detail !== panel?.detail;
   panel = next;
   if (!changed) {
     if (refreshed) $('overlay-body').replaceChildren(...panel.body());
     return;
   }
+  document.activeElement?.blur();
   $('overlay').hidden = !panel;
   if (!panel) return;
+  if (opened) {
+    panelOpenedAt = performance.now();
+    waitForQuiet();
+  }
   $('overlay-title').replaceChildren(...panel.title);
   $('overlay-body').replaceChildren(...panel.body());
   $('overlay-buttons').replaceChildren(...panel.buttons.map(({ label, key, action, primary, disabled }) => {
@@ -262,32 +295,50 @@ function showPanel(next) {
 
 // ---- Keys ------------------------------------------------------------------
 
+// Menu only: in a panel, an arrow is more likely a player still moving.
 function moveFocus(event) {
-  const buttons = [...document.querySelectorAll('main:not([hidden]) .stack .button:not(:disabled)')];
-  if (buttons.length === 0) return;
+  const buttons = [...document.querySelectorAll('#menu .button:not(:disabled)')];
   event.preventDefault();
   const step = event.code === 'ArrowDown' ? 1 : -1;
   const index = buttons.indexOf(document.activeElement);
   buttons[index < 0 ? 0 : (index + step + buttons.length) % buttons.length].focus();
 }
 
+const swallowed = new Set(); // keys whose release must not press a button either
+
+/** Whether a key press comes from play, or is a held key, and must not reach a button. */
+function isStrayPress(event) {
+  if (!isGameKey(event.code) || (session && !panel)) return false;
+  if (event.repeat) return true;
+  if (performance.now() >= quietUntil) return false;
+  waitForQuiet();
+  return true;
+}
+
+window.addEventListener('keyup', (event) => {
+  if (swallowed.delete(event.code)) event.preventDefault();
+});
 window.addEventListener('keydown', (event) => {
   audio.unlock();
   if (event.ctrlKey || event.metaKey || event.altKey) return;
-  if (event.repeat) {
-    if (event.code === 'Enter' && panel) event.preventDefault();
+  if (isStrayPress(event)) {
+    event.preventDefault();
+    swallowed.add(event.code);
     return;
   }
+  if (event.repeat) return;
   if (event.code === 'KeyM') {
     toggleMute();
   } else if (event.code === 'Escape' && session) {
     event.preventDefault();
-    if (panel) panel.onEscape();
-    else if (session.view().state?.phase !== PHASE.MATCH_OVER) setEscOpen(true);
+    if (panel) {
+      // An Escape meant to pause must not leave through a panel that just appeared.
+      if (panelGroup(panel) === 'esc' || performance.now() - panelOpenedAt >= QUIET_MS) panel.onEscape();
+    } else if (session.view().state?.phase !== PHASE.MATCH_OVER) setEscOpen(true);
   } else if (event.code === 'Enter' && panel?.onEnter && document.activeElement?.tagName !== 'BUTTON') {
     event.preventDefault();
     panel.onEnter();
-  } else if ((event.code === 'ArrowDown' || event.code === 'ArrowUp') && (panel || !session)) {
+  } else if ((event.code === 'ArrowDown' || event.code === 'ArrowUp') && !session) {
     moveFocus(event);
   }
 });
@@ -352,4 +403,5 @@ hud.setMuted(audio.muted);
 window.addEventListener('resize', layout);
 layout();
 checkLan();
+offerRejoin();
 requestAnimationFrame(frame);

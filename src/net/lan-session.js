@@ -6,10 +6,9 @@
 // early each batch came; from that we know the least lead that would have
 // worked, and steer slowly towards the worst case of the last two seconds.
 import { deserializeState, hashState, PHASE, TICK_MS } from '../sim/index.js';
-import { MAX_INPUT_BATCH } from './protocol.js';
+import { MAX_INPUT_BATCH, SEAT_TOKEN_KEY } from './protocol.js';
 import { createPredictor, MAX_PREDICTED_TICKS } from './predictor.js';
 
-const TOKEN_KEY = 'timeshift.lan.token';
 const SERVICE_MS = 250;
 const PING_MS = 500;
 const SILENCE_LIMIT_MS = 3000;
@@ -73,7 +72,7 @@ export function createLanSession({ url, storage = null, WebSocketImpl = globalTh
 
   function readToken() {
     try {
-      return storage?.getItem(TOKEN_KEY) || null;
+      return storage?.getItem(SEAT_TOKEN_KEY) || null;
     } catch {
       return null;
     }
@@ -82,19 +81,21 @@ export function createLanSession({ url, storage = null, WebSocketImpl = globalTh
   function writeToken(value) {
     token = value;
     try {
-      if (value) storage?.setItem(TOKEN_KEY, value);
-      else storage?.removeItem(TOKEN_KEY);
+      if (value) storage?.setItem(SEAT_TOKEN_KEY, value);
+      else storage?.removeItem(SEAT_TOKEN_KEY);
     } catch {
       // Without storage a dropped connection still recovers, only a reload does not.
     }
   }
 
+  /** Returns whether the message went out. */
   function send(message) {
-    if (socket?.readyState !== 1) return;
+    if (socket?.readyState !== 1) return false;
     try {
       socket.send(JSON.stringify(message));
+      return true;
     } catch {
-      // The close event follows.
+      return false; // the close event follows
     }
   }
 
@@ -348,7 +349,7 @@ export function createLanSession({ url, storage = null, WebSocketImpl = globalTh
       return describe('paused', `Your opponent lost connection. Waiting ${secondsLeft(sync.hold)} s for them to return…`);
     }
     if (!predictor) return describe('connecting', 'Joining the match…');
-    if (sync.mode === 'running' && resuming) return describe('paused', `Resuming in ${Math.max(1, secondsLeft(sync.in))}…`);
+    if (sync.mode === 'running' && resuming) return describe('resuming', `Resuming in ${Math.max(1, secondsLeft(sync.in))}…`);
     return describe('playing');
   }
 
@@ -398,10 +399,9 @@ export function createLanSession({ url, storage = null, WebSocketImpl = globalTh
       destroyed = true;
       clearInterval(serviceTimer);
       clearTimeout(retryTimer);
-      if (!final) {
-        send({ t: 'leave' });
-        writeToken(null);
-      }
+      // If the host cannot hear us leave, it holds the seat, and only the token
+      // gets the player back in before the hold runs out.
+      if (!final && send({ t: 'leave' })) writeToken(null);
       abandonSocket();
     },
 

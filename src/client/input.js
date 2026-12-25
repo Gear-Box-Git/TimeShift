@@ -13,7 +13,7 @@ export const SCHEMES = [
   },
 ];
 
-const isGameKey = (code) => SCHEMES.some((scheme) => Object.hasOwn(scheme, code));
+export const isGameKey = (code) => SCHEMES.some((scheme) => Object.hasOwn(scheme, code));
 
 export function createInput(target = window) {
   const held = new Set();
@@ -21,25 +21,33 @@ export function createInput(target = window) {
   // in the sample for a whole tick, so a tick is certain to see it however short
   // the tap was and whatever the display's refresh rate.
   const taps = new Map();
+  // Keys that went down while not playing. They mean nothing until released:
+  // Enter on a Resume button must not also fire.
+  const ignored = new Set();
   let playing = false;
 
   const clear = () => {
     held.clear();
     taps.clear();
+    ignored.clear();
   };
 
   target.addEventListener('keydown', (event) => {
     if (event.code.startsWith('Meta')) clear(); // macOS sends no keyup while Cmd is down
     if (!isGameKey(event.code) || event.ctrlKey || event.metaKey || event.altKey) return;
+    if (playing) event.preventDefault();
+    if (held.has(event.code) || (ignored.has(event.code) && event.repeat)) return;
     if (playing) {
-      event.preventDefault();
-      if (!held.has(event.code)) taps.set(event.code, null);
+      ignored.delete(event.code);
+      held.add(event.code);
+      taps.set(event.code, null);
+    } else {
+      ignored.add(event.code);
     }
-    held.add(event.code);
   });
   target.addEventListener('keyup', (event) => {
-    if (!held.delete(event.code)) return;
-    if (playing) event.preventDefault();
+    const known = held.delete(event.code) || ignored.delete(event.code);
+    if (known && playing) event.preventDefault();
   });
   target.addEventListener('blur', clear);
   document.addEventListener('visibilitychange', clear);

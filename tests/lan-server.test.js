@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import http from 'node:http';
+import net from 'node:net';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 import { WebSocket } from 'ws';
@@ -109,6 +110,84 @@ test('says so when the port is taken', async (t) => {
   const code = await new Promise((resolve) => { child.on('close', resolve); });
   assert.equal(code, 1);
   assert.match(output, new RegExp(`Port ${server.port} is already in use`));
+});
+
+test('idle sockets cannot keep a dropped player out', async (t) => {
+  const server = await startServer({ port: 0 });
+  t.after(() => server.close());
+  const open = () => new Promise((resolve, reject) => {
+    const socket = new WebSocket(`ws://localhost:${server.port}/ws`);
+    socket.on('open', () => resolve(socket));
+    socket.on('error', reject);
+  });
+  const hello = (socket, token) => new Promise((resolve) => {
+    socket.on('message', (data) => {
+      const message = JSON.parse(data);
+      if (message.t === 'hi') resolve(message);
+    });
+    socket.send(JSON.stringify({ t: 'join', token }));
+  });
+  const a = await open();
+  const { token } = await hello(a);
+  await hello(await open());
+  const idle = [];
+  for (let i = 0; i < 40; i++) idle.push(await open());
+  await until(() => idle.filter((socket) => socket.readyState === 1).length <= 16, 'the oldest being dropped');
+  assert.equal(idle.at(-1).readyState, 1);
+  assert.equal(server.matchHost.mode, 'running', 'seated players are never evicted');
+  a.terminate();
+  await until(() => server.matchHost.mode === 'paused', 'the pause');
+  assert.equal((await hello(await open(), token)).token, token);
+  assert.equal(server.matchHost.mode, 'running');
+});
+
+test('a client that ignores the close is cut off', async (t) => {
+  const server = await startServer({ port: 0 });
+  t.after(() => server.close());
+  const socket = net.connect(server.port, 'localhost');
+  socket.on('data', () => {});
+  socket.on('error', () => {});
+  const closed = new Promise((resolve) => { socket.on('close', () => resolve(performance.now())); });
+  const say = (text) => {
+    const body = Buffer.from(text);
+    socket.write(Buffer.concat([Buffer.from([0x81, 0x80 | body.length, 0, 0, 0, 0]), body])); // zero mask
+  };
+  socket.write('GET /ws HTTP/1.1\r\nHost: x\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n'
+    + 'Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n');
+  await sleep(100);
+  say('{"t":"join"}');
+  const kickedAt = performance.now();
+  for (let i = 0; i < 30; i++) say('{');
+  assert.ok(await closed - kickedAt < 2000);
+});
+
+test('a host that froze for three seconds keeps both players', async (t) => {
+  const child = spawn(process.execPath, [fileURLToPath(new URL('../server/index.js', import.meta.url))], {
+    env: { ...process.env, PORT: '0' },
+  });
+  t.after(() => child.kill('SIGKILL'));
+  let output = '';
+  child.stdout.on('data', (chunk) => { output += chunk; });
+  await until(() => /localhost:\d+/.test(output), 'the host');
+  const port = output.match(/localhost:(\d+)/)[1];
+  const modes = [];
+  const players = [0, 1].map(() => {
+    const socket = new WebSocket(`ws://localhost:${port}/ws`);
+    socket.on('open', () => socket.send('{"t":"join"}'));
+    socket.on('message', (data) => {
+      const message = JSON.parse(data);
+      if (message.t === 'sync') modes.push(message.mode);
+    });
+    return socket;
+  });
+  await until(() => modes.includes('running'), 'the match');
+  await sleep(600);
+  child.kill('SIGSTOP');
+  await sleep(3000);
+  child.kill('SIGCONT');
+  await sleep(1000);
+  assert.deepEqual(players.map((socket) => socket.readyState), [1, 1]);
+  assert.ok(!modes.includes('paused'));
 });
 
 test('two players over real sockets with latency and jitter: rounds, a reconnect, a leave', async (t) => {

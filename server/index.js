@@ -4,6 +4,7 @@ import { realpath, stat } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { networkInterfaces } from 'node:os';
 import path from 'node:path';
+import { pipeline } from 'node:stream';
 import { fileURLToPath } from 'node:url';
 import { WebSocketServer } from 'ws';
 import { createMatchHost } from './match-host.js';
@@ -27,7 +28,11 @@ const POLL_MS = 4;
 const PING_MS = 500;
 const SILENCE_LIMIT_MS = 2500;
 const JOIN_LIMIT_MS = 5000;
-const MAX_CONNECTIONS = 16;
+const CLOSE_GRACE_MS = 1000;
+// Sockets without a seat. The oldest makes room for the newest, so idle ones
+// cannot keep a dropped player out.
+const MAX_STRANGERS_PER_ADDRESS = 16;
+const MAX_STRANGERS = 64;
 const MAX_BUFFERED_BYTES = 1 << 20;
 
 function lanAddresses(port) {
@@ -79,7 +84,7 @@ async function serve(request, response, port) {
     'X-Content-Type-Options': 'nosniff',
   });
   if (request.method === 'HEAD') return response.end();
-  return createReadStream(found.file).on('error', () => response.destroy()).pipe(response);
+  return pipeline(createReadStream(found.file), response, () => {}); // closes both on failure
 }
 
 /** Browsers always send Origin, so another site's page cannot take a seat. */
@@ -92,19 +97,28 @@ function isSameOrigin({ origin, host }) {
   }
 }
 
-function attach(socket, matchHost) {
+function attach(socket, address, matchHost, strangers) {
   const connection = matchHost.connect({
     send(text) {
       if (socket.readyState !== socket.OPEN) return;
       if (socket.bufferedAmount > MAX_BUFFERED_BYTES) socket.terminate();
       else socket.send(text);
     },
-    close: () => socket.close(),
+    close() {
+      socket.close();
+      setTimeout(() => socket.terminate(), CLOSE_GRACE_MS).unref(); // it may ignore the close
+    },
   });
+  strangers.set(socket, address);
   const openedAt = performance.now();
   let heardAt = openedAt;
+  let beatAt = openedAt;
   const heartbeat = setInterval(() => {
     const time = performance.now();
+    // A late beat means this machine slept. What the client sent meanwhile is
+    // still unread, so its silence proves nothing yet.
+    if (time - beatAt > PING_MS * 2) heardAt = time;
+    beatAt = time;
     const stranger = !connection.seated && time - openedAt > JOIN_LIMIT_MS;
     if (stranger || time - heardAt > SILENCE_LIMIT_MS) socket.terminate();
     else if (socket.readyState === socket.OPEN) socket.ping();
@@ -113,10 +127,13 @@ function attach(socket, matchHost) {
   socket.on('message', (data, isBinary) => {
     heardAt = performance.now();
     connection.receive(isBinary ? null : data.toString());
+    if (connection.seated) strangers.delete(socket);
+    else if (!strangers.has(socket)) strangers.set(socket, address);
   });
   socket.on('error', () => {}); // always followed by close
   socket.on('close', () => {
     clearInterval(heartbeat);
+    strangers.delete(socket);
     connection.disconnect();
   });
 }
@@ -128,13 +145,27 @@ export async function startServer({ port = 3000, hostname = '0.0.0.0', matchHost
   });
   const sockets = new WebSocketServer({ noServer: true, maxPayload: MAX_MESSAGE_BYTES, perMessageDeflate: false });
 
+  const strangers = new Map(); // socket -> address, oldest first
+  function makeRoom(address) {
+    const sameAddress = [...strangers.keys()].filter((socket) => strangers.get(socket) === address);
+    let oldest = null;
+    if (sameAddress.length >= MAX_STRANGERS_PER_ADDRESS) [oldest] = sameAddress;
+    else if (strangers.size >= MAX_STRANGERS) [oldest] = strangers.keys();
+    if (!oldest) return;
+    strangers.delete(oldest);
+    oldest.terminate();
+  }
+
   server.on('upgrade', (request, socket, head) => {
     const refuse = (status) => socket.end(`HTTP/1.1 ${status}\r\nConnection: close\r\n\r\n`);
     socket.on('error', () => socket.destroy());
     if (request.url.split('?', 1)[0] !== '/ws') refuse('404 Not Found');
     else if (!isSameOrigin(request.headers)) refuse('403 Forbidden');
-    else if (sockets.clients.size >= MAX_CONNECTIONS) refuse('503 Service Unavailable');
-    else sockets.handleUpgrade(request, socket, head, (client) => attach(client, matchHost));
+    else {
+      const address = socket.remoteAddress;
+      makeRoom(address);
+      sockets.handleUpgrade(request, socket, head, (client) => attach(client, address, matchHost, strangers));
+    }
   });
 
   await new Promise((resolve, reject) => {

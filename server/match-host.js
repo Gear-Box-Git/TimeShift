@@ -2,9 +2,11 @@
 // The owner supplies a clock, calls poll() often, and hands over text messages.
 import { randomBytes } from 'node:crypto';
 import { createMatch, hashState, PHASE, serializeState, step, TICK_MS } from '../src/sim/index.js';
-import { MAX_FUTURE_TICKS, parseClientMessage } from '../src/net/protocol.js';
+import { MAX_FUTURE_TICKS, parseClientMessage, SEAT_HOLD_MS } from '../src/net/protocol.js';
 
-export const SEAT_HOLD_MS = 20_000;
+// How long one seat may keep a match paused in total. Enough for a full hold and
+// a second drop, but nobody can stall a match by coming back every 19 seconds.
+export const TOTAL_HOLD_FACTOR = 1.5;
 export const START_DELAY_MS = 500;
 export const RESUME_DELAY_MS = 1500;
 const BROADCAST_TICKS = 2;
@@ -23,6 +25,7 @@ export function createMatchHost({
 } = {}) {
   // waiting: a seat is empty and there is no match. paused: a seat's owner dropped.
   let mode = 'waiting';
+  let awakeAt = now(); // when we last ran at all
   let state = null;
   let match = 0;
   let timeline = 0;
@@ -42,6 +45,21 @@ export function createMatchHost({
     } catch {
       // A broken transport reports itself through disconnect().
     }
+  }
+
+  /** Hangs up. Whatever else the client says is ignored. */
+  function close(connection) {
+    connection.open = false;
+    connection.transport.close();
+  }
+
+  // While this machine slept nobody could reconnect, so held seats are owed that time.
+  function noticeSleep() {
+    const time = now();
+    const asleep = time - awakeAt;
+    awakeAt = time;
+    if (asleep <= MAX_CATCH_UP_MS) return;
+    for (const seat of seats) if (seat && !seat.connection) seat.deadline += asleep;
   }
 
   function toSeats(build) {
@@ -96,16 +114,26 @@ export function createMatchHost({
     state = createMatch();
     match++;
     votes = [false, false];
+    for (const seat of seats) seat.holdLeft = seatHoldMs * TOTAL_HOLD_FACTOR;
     mode = 'running';
     newTimeline(START_DELAY_MS);
     syncAll({ withState: true });
   }
 
-  function pause() {
-    if (mode === 'waiting') return;
-    flush();
-    mode = 'paused';
-    syncAll();
+  /** The seat lost its connection: hold it, if it has any time left. */
+  function drop(seat) {
+    seat.connection = null;
+    if (mode === 'waiting') {
+      seats[seat.index] = null;
+    } else if (seat.holdLeft <= 0) {
+      vacate(seat, 'expired');
+    } else {
+      seat.hold = Math.min(seatHoldMs, seat.holdLeft);
+      seat.deadline = now() + seat.hold;
+      flush();
+      mode = 'paused';
+      syncAll();
+    }
   }
 
   function resumeIfComplete(rejoined) {
@@ -131,33 +159,36 @@ export function createMatchHost({
   }
 
   function join(connection, token) {
-    const known = token && seats.find((seat) => seat && seat.token === token);
+    const findKnown = () => token && seats.find((seat) => seat && seat.token === token);
+    const old = findKnown()?.connection;
+    if (old) {
+      // A second tab, or a reload that beat the news of the old socket closing.
+      const { seat } = old;
+      old.seat = null;
+      send(old, { t: 'bye', why: 'replaced' });
+      close(old);
+      drop(seat);
+    }
+    const known = findKnown();
     if (known) {
-      if (known.connection) {
-        // A second tab, or a reload that beat the news of the old socket closing.
-        const old = known.connection;
-        old.seat = null;
-        known.connection = null;
-        send(old, { t: 'bye', why: 'replaced' });
-        old.transport.close();
-        pause();
-      }
+      // Every return also costs the opponent the resume delay.
+      known.holdLeft -= known.hold - (known.deadline - now()) + RESUME_DELAY_MS;
       seatConnection(known, connection);
-      if (mode === 'waiting') sync(known);
-      else resumeIfComplete(known);
+      resumeIfComplete(known);
       return;
     }
     const index = seats.indexOf(null);
     if (index < 0) {
       send(connection, { t: 'full' });
-      connection.transport.close();
+      close(connection);
       return;
     }
     const seat = {
-      index, token: createToken(), connection: null, deadline: 0, lastStateAt: -Infinity,
+      index, token: createToken(), connection: null, lastStateAt: -Infinity,
       inputs: new Map(), // tick -> byte, for ticks not simulated yet
       held: 0, // the byte used by the latest tick
       margin: null,
+      holdLeft: 0, hold: 0, deadline: 0, // ms left this match, ms granted now, and its end
     };
     seats[index] = seat;
     seatConnection(seat, connection);
@@ -206,11 +237,19 @@ export function createMatchHost({
       if (votes.every(Boolean)) startMatch();
       else syncAll();
     } else if (message.t === 'leave') {
-      connection.seat = null;
+      evict(connection);
+    }
+  }
+
+  /** Ends a connection and gives up its seat. */
+  function evict(connection) {
+    const { seat } = connection;
+    connection.seat = null;
+    if (seat) {
       seat.connection = null;
       vacate(seat, 'left');
-      connection.transport.close();
     }
+    close(connection);
   }
 
   function tick() {
@@ -236,14 +275,14 @@ export function createMatchHost({
   return {
     /** transport: { send(text), close() } */
     connect(transport) {
-      const connection = { transport, seat: null };
+      const connection = { transport, seat: null, open: true };
       let bad = 0;
       let windowStart = now();
       let windowCount = 0;
-      let open = true;
       return {
         receive(text) {
-          if (!open) return;
+          if (!connection.open) return;
+          noticeSleep();
           if (now() - windowStart >= 1000) {
             windowStart = now();
             windowCount = 0;
@@ -251,24 +290,18 @@ export function createMatchHost({
           const message = parseClientMessage(text);
           if (!message) bad++;
           if (++windowCount > MAX_MESSAGES_PER_SECOND || bad > MAX_BAD_MESSAGES) {
-            transport.close();
+            evict(connection);
             return;
           }
           if (message) handle(connection, message);
         },
         disconnect() {
-          if (!open) return;
-          open = false;
+          if (!connection.open) return;
+          connection.open = false;
+          noticeSleep();
           const { seat } = connection;
           connection.seat = null;
-          if (!seat) return;
-          seat.connection = null;
-          if (mode === 'waiting') {
-            seats[seat.index] = null;
-            return;
-          }
-          seat.deadline = now() + seatHoldMs;
-          pause();
+          if (seat) drop(seat);
         },
         get seated() { return connection.seat !== null; },
       };
@@ -276,6 +309,7 @@ export function createMatchHost({
 
     /** Runs every tick that is due. */
     poll() {
+      noticeSleep();
       const time = now();
       if (mode === 'paused') {
         const expired = seats.find((seat) => seat && !seat.connection && time >= seat.deadline);

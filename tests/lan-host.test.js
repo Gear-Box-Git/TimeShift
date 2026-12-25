@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { createMatchHost, RESUME_DELAY_MS, SEAT_HOLD_MS, START_DELAY_MS } from '../server/match-host.js';
-import { MAX_FUTURE_TICKS, parseClientMessage } from '../src/net/protocol.js';
+import { createMatchHost, RESUME_DELAY_MS, START_DELAY_MS } from '../server/match-host.js';
+import { MAX_FUTURE_TICKS, parseClientMessage, SEAT_HOLD_MS } from '../src/net/protocol.js';
 import { createMatch, deserializeState, hashState, INPUT, SCALE, step, TICK_MS } from '../src/sim/index.js';
 
 function setup() {
@@ -291,4 +291,77 @@ test('a rematch needs both votes, once the match is over', () => {
   assert.equal(host.mode, 'running');
   assert.equal(host.state.tick, 0);
   assert.deepEqual(b.last('sync').votes, [false, false]);
+});
+
+test('a kicked client loses its seat at once and is not heard again', () => {
+  for (const abuse of [
+    (client) => { for (let i = 0; i < 700; i++) client.say({ t: 'ping', c: 1 }); },
+    (client) => { for (let i = 0; i < 30; i++) client.receive('{'); },
+  ]) {
+    const { host, a, b } = startMatch();
+    abuse(a);
+    assert.equal(a.closed, true);
+    assert.equal(host.mode, 'waiting');
+    assert.equal(b.last('sync').note, 'left');
+    a.say({ t: 'join' });
+    a.disconnect();
+    assert.equal(host.mode, 'waiting');
+  }
+});
+
+test('a connection that left cannot join again', () => {
+  const { host, a, b, join } = startMatch();
+  a.say({ t: 'leave' });
+  a.say({ t: 'join' });
+  assert.equal(host.mode, 'waiting');
+  assert.equal(b.last('sync').mode, 'waiting');
+  join();
+  assert.equal(host.mode, 'running');
+});
+
+test('coming back briefly, or taking over again and again, cannot stall a match', () => {
+  for (const absence of [19_000, 1000, 0]) {
+    const { host, a, join, advance } = startMatch();
+    const { token } = a.last('hi');
+    advance(3000);
+    let current = a;
+    let returns = 0;
+    let paused = 0;
+    while (host.match === 1 && host.state && returns < 100) {
+      if (absence > 0) current.disconnect();
+      advance(absence, 50);
+      paused += absence;
+      if (host.mode === 'waiting') break;
+      current = join(token);
+      returns++;
+      advance(100);
+    }
+    assert.ok(returns >= 1 && returns <= 25, `${returns} returns after ${absence} ms`);
+    assert.ok(paused <= SEAT_HOLD_MS * 2);
+  }
+});
+
+test('an honest second drop still gets time', () => {
+  const { a, b, join, advance } = startMatch();
+  advance(3000);
+  b.disconnect();
+  advance(12_000);
+  const back = join(b.last('hi').token);
+  advance(5000);
+  back.disconnect();
+  assert.ok(a.last('sync').hold >= 15_000, `${a.last('sync').hold}`);
+});
+
+test('a host that slept while a seat was held gives that time back', () => {
+  const { host, a, b, join, advance, stall } = startMatch();
+  advance(3000);
+  a.disconnect();
+  advance(1000);
+  stall(3_600_000);
+  assert.equal(host.mode, 'paused');
+  advance(SEAT_HOLD_MS - 1100);
+  assert.equal(host.mode, 'paused');
+  join(a.last('hi').token);
+  assert.equal(host.mode, 'running');
+  assert.equal(b.last('sync').resume, true);
 });

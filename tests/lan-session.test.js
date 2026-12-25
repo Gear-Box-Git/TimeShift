@@ -182,8 +182,8 @@ test('a drop mid-round pauses, reconnects by itself and goes on from the same st
   assert.deepEqual(snapshot(matchHost.state), frozen);
   time.run(500);
   for (const player of players) {
-    assert.equal(kindOf(player), 'paused');
-    assert.match(player.session.view().status.message, /Resuming/);
+    assert.equal(kindOf(player), 'resuming');
+    assert.match(player.session.view().status.message, /Resuming in \d/);
   }
   time.run(10_000);
   assert.deepEqual(players.map(kindOf), ['playing', 'playing']);
@@ -336,4 +336,43 @@ test('an unreachable host ends the session, and hostile storage is harmless', (t
   time.run(500);
   assert.equal(kindOf(player), 'waiting');
   assert.deepEqual(player.session.view().status.rematchVotes, [false, false]);
+});
+
+test('leaving while cut off keeps the token, so the player can come back', (t) => {
+  const { matchHost, network, add, addTwo, assertAgreement } = setup(t);
+  const [a, b] = addTwo();
+  time.run(3000);
+  network.down = true;
+  a.socket().drop();
+  time.run(500);
+  a.stop();
+  a.session.destroy();
+  network.down = false;
+  time.run(500);
+  const again = add(a.storage);
+  time.run(4000);
+  assert.deepEqual([kindOf(again), kindOf(b)], ['playing', 'playing']);
+  assert.equal(matchHost.match, 1);
+  assertAgreement([again, b]);
+  again.session.destroy();
+  assert.equal(a.storage.getItem('timeshift.lan.token'), null, 'a heard leave clears it');
+});
+
+// A spike longer than the key press loses the shot itself: every tick it covers has run.
+test('a latency spike never doubles or loses the sound of our own shot', (t) => {
+  for (const spike of [0, 100, 150, 200, 250, 300]) {
+    const { matchHost, network, addTwo } = setup(t, { latency: 20, jitter: 0, bots: false });
+    const [a, b] = addTwo();
+    time.run(3500);
+    assert.equal(matchHost.state.phase, PHASE.PLAYING);
+    a.bot = () => INPUT.FIRE;
+    network.latency = 20 + spike;
+    time.run(80);
+    network.latency = 20;
+    time.run(300);
+    a.bot = () => 0;
+    time.run(1500);
+    assert.ok(count(b, 'fire') > 0);
+    assert.equal(count(a, 'fire'), count(b, 'fire'), `after a spike of ${spike} ms`);
+  }
 });

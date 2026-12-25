@@ -24,6 +24,10 @@
 //   full {}  bye { why }      final: do not reconnect
 import { INPUT_MASK } from '../sim/index.js';
 
+// How long a dropped player's seat is kept, and where their browser keeps its key.
+export const SEAT_HOLD_MS = 20_000;
+export const SEAT_TOKEN_KEY = 'timeshift.lan.token';
+
 export const MAX_MESSAGE_BYTES = 1024;
 export const MAX_INPUT_BATCH = 32;
 // Inputs further ahead of the host than this are refused.

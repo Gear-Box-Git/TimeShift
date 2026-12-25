@@ -5,15 +5,16 @@
 //
 // Predictions can be wrong about who gets hit, so they never eliminate anyone,
 // score or end the match: those show up only once confirmed.
-import { cloneState, FIRE_COOLDOWN_TICKS, PHASE, ROUND_TICKS, SCALE, step } from '../sim/index.js';
+import { cloneState, PHASE, ROUND_TICKS, SCALE, step } from '../sim/index.js';
 
 export const MAX_PREDICTED_TICKS = 30;
 const BLEND_MS = 70; // time constant for absorbing a corrected position
 const MAX_BLEND = 160 * SCALE; // beyond this it is a teleport, not a correction
 const COSMETIC_EVENTS = new Set(['fire', 'wallHit']);
 const STALE_COSMETIC_TICKS = 60;
-// Two of our shots cannot be this close, so a predicted one and a confirmed one are the same shot.
-const SAME_SHOT_TICKS = FIRE_COOLDOWN_TICKS / 2;
+// A predicted shot not confirmed after this long did not happen. A latency spike
+// can delay the real one by many ticks, so shots are paired by order, not by tick.
+const SHOT_EXPIRY_TICKS = MAX_PREDICTED_TICKS;
 
 export function createPredictor(seat, initialState) {
   let confirmed = initialState;
@@ -25,7 +26,8 @@ export function createPredictor(seat, initialState) {
   let furthest = initialState.tick; // the most advanced tick ever predicted
   let held = [0, 0]; // bytes used by the latest confirmed tick
   let events = []; // { tick, event }
-  let shots = []; // ticks of our predicted shots that are not confirmed yet
+  let shots = []; // ticks of our shots already announced but not confirmed yet
+  let firedAhead = 0; // our shots between the confirmed and the predicted state
   const inputs = new Map(); // our own bytes from the confirmed tick on
   const offsets = [{ x: 0, y: 0 }, { x: 0, y: 0 }];
 
@@ -58,10 +60,12 @@ export function createPredictor(seat, initialState) {
       }
     }
 
+    const shot = happened.find(isOwnShot);
+    if (shot) firedAhead++;
     if (predicted.tick <= furthest) return;
     furthest = predicted.tick;
-    const shot = happened.find(isOwnShot);
-    if (shot && !doomed && !shots.some((t) => Math.abs(t - tick) < SAME_SHOT_TICKS)) {
+    // After a correction this may be a shot we announced at another tick.
+    if (shot && !doomed && firedAhead > shots.length) {
       shots.push(tick);
       events.push({ tick, event: shot });
     }
@@ -99,7 +103,11 @@ export function createPredictor(seat, initialState) {
   }
 
   return {
-    /** Replaces the confirmed state with the host's own copy. */
+    /**
+     * Replaces the confirmed state with the host's own copy. Events of the ticks
+     * in between (after a reconnect, at most the few seconds the host took to
+     * notice the drop) are lost: the state shows their outcome, not when or how.
+     */
     load(state) {
       confirmed = state;
       furthest = Math.max(furthest, state.tick);
@@ -122,16 +130,10 @@ export function createPredictor(seat, initialState) {
       held = [first, second];
       inputs.delete(tick);
       for (const event of step(confirmed, held)) {
-        if (isOwnShot(event)) {
-          const index = shots.findIndex((t) => Math.abs(t - tick) < SAME_SHOT_TICKS);
-          if (index >= 0) {
-            shots.splice(index, 1);
-            continue;
-          }
-        }
-        events.push({ tick, event });
+        if (isOwnShot(event) && shots.length > 0) shots.shift();
+        else events.push({ tick, event });
       }
-      shots = shots.filter((t) => t > tick - SAME_SHOT_TICKS);
+      shots = shots.filter((t) => t > tick - SHOT_EXPIRY_TICKS);
       furthest = Math.max(furthest, confirmed.tick);
       rebuild = true;
     },
@@ -154,6 +156,7 @@ export function createPredictor(seat, initialState) {
         previous = predicted;
         blocked = false;
         doomed = false;
+        firedAhead = 0;
         rebuild = false;
         if (before) {
           // Compare like with like: the same tick, before and after.
