@@ -5,6 +5,7 @@ import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { build } from 'esbuild';
 import { Data, NtExecutable, NtExecutableResource, Resource } from 'resedit';
@@ -19,10 +20,21 @@ const RT_RCDATA = 10;
 const RT_VERSION = 16;
 const ENGLISH_US = { lang: 1033, codepage: 1200 };
 
-async function download(url) {
-  const response = await fetch(url);
-  if (!response.ok) throw new Error(`${url}: HTTP ${response.status}`);
-  return Buffer.from(await response.arrayBuffer());
+/** Tries again when the server or the connection fails, but not when the file is missing. */
+async function download(url, attempts = 4) {
+  for (let attempt = 1; ; attempt++) {
+    let problem;
+    try {
+      const response = await fetch(url);
+      if (response.ok) return Buffer.from(await response.arrayBuffer());
+      problem = new Error(`${url}: HTTP ${response.status}`);
+      if (response.status < 500 && response.status !== 429) attempt = attempts;
+    } catch (error) {
+      problem = new Error(`${url}: ${error.message}`, { cause: error });
+    }
+    if (attempt >= attempts) throw problem;
+    await sleep(1000 * 2 ** attempt);
+  }
 }
 
 async function downloadNode() {
