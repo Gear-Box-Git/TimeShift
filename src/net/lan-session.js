@@ -255,9 +255,10 @@ export function createLanSession({ url, storage = null, WebSocketImpl = globalTh
       send({ t: 'desync' });
       return;
     }
-    for (let k = 0; k < i.length; k += 2) {
-      if (n + k / 2 !== predictor.confirmed.tick) continue;
-      predictor.confirm(i[k], i[k + 1]);
+    const count = confirmed.players.length;
+    for (let k = 0; k < i.length; k += count) {
+      if (n + k / count !== predictor.confirmed.tick) continue;
+      predictor.confirm(i.slice(k, k + count));
       if (h && h[0] === predictor.confirmed.tick && h[1] !== hashState(predictor.confirmed)) {
         stats.corrections++;
         send({ t: 'desync' });
@@ -309,20 +310,20 @@ export function createLanSession({ url, storage = null, WebSocketImpl = globalTh
     position = nowMs / TICK_MS + phase;
   }
 
-  function sample(nowMs, byte) {
+  function sample(nowMs, input) {
     const { confirmed } = predictor;
     const last = Math.min(Math.floor(position), confirmed.tick + MAX_PREDICTED_TICKS - 1);
     const first = Math.max(sampledTick + 1, confirmed.tick);
     if (last < first) return;
-    const bytes = [];
+    const inputs = [];
     for (let tick = first; tick <= last; tick++) {
-      predictor.setInput(tick, byte);
-      bytes.push(byte);
+      predictor.setInput(tick, input);
+      inputs.push(input);
     }
     sentPhases.set(last, last - nowMs / TICK_MS);
     sampledTick = last;
-    for (let k = 0; k < bytes.length; k += MAX_INPUT_BATCH) {
-      send({ t: 'input', g: sync.g, n: first + k, b: bytes.slice(k, k + MAX_INPUT_BATCH) });
+    for (let k = 0; k < inputs.length; k += MAX_INPUT_BATCH) {
+      send({ t: 'input', g: sync.g, n: first + k, b: inputs.slice(k, k + MAX_INPUT_BATCH) });
     }
   }
 
@@ -334,6 +335,7 @@ export function createLanSession({ url, storage = null, WebSocketImpl = globalTh
       kind, message,
       latencyMs: roundTrip === null ? null : Math.round(roundTrip),
       rematchVotes: sync ? [...sync.votes] : [false, false],
+      setup: sync ? { bots: sync.bots, level: sync.level } : null,
     });
     if (final) return describe(final.kind, final.message);
     if (!sync) {
@@ -357,7 +359,7 @@ export function createLanSession({ url, storage = null, WebSocketImpl = globalTh
   connect();
 
   return {
-    update(nowMs, inputs) {
+    update(nowMs, input) {
       if (final || destroyed) return;
       const elapsedMs = lastNowMs === null ? 0 : Math.max(0, nowMs - lastNowMs);
       lastNowMs = nowMs;
@@ -368,7 +370,7 @@ export function createLanSession({ url, storage = null, WebSocketImpl = globalTh
         steer(nowMs, elapsedMs);
         if (position >= sync.tick) {
           resuming = false;
-          sample(nowMs, inputs[0] | inputs[1]);
+          sample(nowMs, input);
         }
         predictor.predict(sampledTick + 1, elapsedMs);
       } else {
@@ -377,17 +379,21 @@ export function createLanSession({ url, storage = null, WebSocketImpl = globalTh
     },
 
     view() {
-      const localPlayers = seat === null ? [] : [seat];
-      if (!predictor) return { state: null, previous: null, alpha: 1, localPlayers, status: status() };
+      const you = seat;
+      if (!predictor) return { state: null, previous: null, alpha: 1, you, status: status() };
       // The prediction covers the tick we are in the middle of.
       const alpha = isRunning() ? Math.max(0, Math.min(1, position - (predictor.tick - 1))) : 1;
-      return { state: predictor.state, previous: predictor.previous, alpha, localPlayers, status: status() };
+      return { state: predictor.state, previous: predictor.previous, alpha, you, status: status() };
     },
 
     drainEvents() {
       const events = [...leftoverEvents, ...(predictor?.drainEvents() ?? [])];
       leftoverEvents = [];
       return events;
+    },
+
+    configure({ bots, level }) {
+      send({ t: 'setup', bots, level });
     },
 
     rematch() {

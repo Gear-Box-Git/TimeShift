@@ -38,7 +38,7 @@ try {
 
   for (let i = 0; i < 2; i++) sessions.push(createLanSession({ url: 'ws://localhost:3000/ws', storage: null }));
   await waitFor('two LAN players start a match', () => sessions.map((session) => {
-    session.update(performance.now(), [0, 0]);
+    session.update(performance.now(), 0);
     return session.view().state?.phase === 'playing';
   }).every(Boolean));
 

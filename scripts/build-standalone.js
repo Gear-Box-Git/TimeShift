@@ -1,4 +1,4 @@
-// Writes dist/time-shift.html, a single file that plays local matches when opened
+// Writes dist/time-shift.html, a single file that plays solo matches when opened
 // from disk. LAN play needs the server, so it is off there.
 import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';

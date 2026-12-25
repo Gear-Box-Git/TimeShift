@@ -1,8 +1,11 @@
-// The authoritative match: two seats, one simulation, no knowledge of sockets.
+// The authoritative match: two seats and any AI players, one simulation, no knowledge of sockets.
 // The owner supplies a clock, calls poll() often, and hands over text messages.
 import { randomBytes } from 'node:crypto';
-import { createMatch, hashState, PHASE, serializeState, step, TICK_MS } from '../src/sim/index.js';
-import { MAX_FUTURE_TICKS, parseClientMessage, SEAT_HOLD_MS } from '../src/net/protocol.js';
+import { createBot, DEFAULT_LEVEL } from '../src/ai/bot.js';
+import {
+  createMatch, hashState, neutralInput, PHASE, releaseButtons, serializeState, step, TICK_MS,
+} from '../src/sim/index.js';
+import { LAN_HUMANS, MAX_FUTURE_TICKS, parseClientMessage, SEAT_HOLD_MS } from '../src/net/protocol.js';
 
 // How long one seat may keep a match paused in total. Enough for a full hold and
 // a second drop, but nobody can stall a match by coming back every 19 seconds.
@@ -32,9 +35,11 @@ export function createMatchHost({
   let anchorTime = 0; // when anchorTick is due
   let anchorTick = 0;
   let batchStart = 0;
-  let batch = []; // authoritative bytes not yet broadcast, two per tick
+  let batch = []; // authoritative inputs not yet broadcast, one per player and tick
   let batchHash = null;
   let votes = [false, false];
+  let setup = { bots: 0, level: DEFAULT_LEVEL }; // for the next match
+  let bots = []; // the AI players of this match, seated after the people
   const seats = [null, null];
 
   const dueTime = (tick) => anchorTime + (tick - anchorTick) * TICK_MS;
@@ -75,6 +80,7 @@ export function createMatchHost({
     send(seat.connection, {
       t: 'sync', mode, g: timeline, match, resume, note,
       votes: [...votes],
+      ...setup,
       tick: state ? state.tick : 0,
       in: mode === 'running' ? dueTime(state.tick) - now() : 0,
       hold: mode === 'paused' && other && !other.connection ? Math.max(0, other.deadline - now()) : 0,
@@ -105,13 +111,14 @@ export function createMatchHost({
     for (const seat of seats) {
       if (!seat) continue;
       seat.inputs.clear();
-      seat.held = 0;
+      seat.held = releaseButtons(seat.held);
       seat.margin = null;
     }
   }
 
   function startMatch() {
-    state = createMatch();
+    state = createMatch({ humans: LAN_HUMANS, bots: setup.bots });
+    bots = Array.from({ length: setup.bots }, () => createBot({ level: setup.level }));
     match++;
     votes = [false, false];
     for (const seat of seats) seat.holdLeft = seatHoldMs * TOTAL_HOLD_FACTOR;
@@ -185,8 +192,8 @@ export function createMatchHost({
     }
     const seat = {
       index, token: createToken(), connection: null, lastStateAt: -Infinity,
-      inputs: new Map(), // tick -> byte, for ticks not simulated yet
-      held: 0, // the byte used by the latest tick
+      inputs: new Map(), // tick -> input, for ticks not simulated yet
+      held: neutralInput(index), // used by the latest tick
       margin: null,
       holdLeft: 0, hold: 0, deadline: 0, // ms left this match, ms granted now, and its end
     };
@@ -204,10 +211,10 @@ export function createMatchHost({
 
   function receiveInput(seat, { g, n, b }) {
     if (mode !== 'running' || g !== timeline) return;
-    b.forEach((byte, offset) => {
+    b.forEach((input, offset) => {
       const tick = n + offset;
       if (tick < state.tick || tick > state.tick + MAX_FUTURE_TICKS) return;
-      if (!seat.inputs.has(tick)) seat.inputs.set(tick, byte);
+      if (!seat.inputs.has(tick)) seat.inputs.set(tick, input);
     });
     const last = n + b.length - 1;
     if (last > state.tick + MAX_FUTURE_TICKS) return;
@@ -225,12 +232,16 @@ export function createMatchHost({
       receiveInput(seat, message);
     } else if (message.t === 'idle') {
       seat.inputs.clear();
-      seat.held = 0;
+      seat.held = releaseButtons(seat.held);
     } else if (message.t === 'desync') {
       if (!state || now() - seat.lastStateAt < STATE_REQUEST_INTERVAL_MS) return;
       seat.lastStateAt = now();
       flush();
       sync(seat, { withState: true });
+    } else if (message.t === 'setup') {
+      flush();
+      setup = { bots: message.bots, level: message.level };
+      syncAll();
     } else if (message.t === 'rematch') {
       if (mode !== 'over' || votes[seat.index]) return;
       votes[seat.index] = true;
@@ -258,6 +269,7 @@ export function createMatchHost({
       seat.inputs.delete(state.tick);
       return seat.held;
     });
+    inputs.push(...bots.map((bot, i) => bot(state, seats.length + i)));
     if (batch.length === 0) batchStart = state.tick;
     step(state, inputs);
     batch.push(...inputs);
@@ -267,7 +279,7 @@ export function createMatchHost({
       flush();
       mode = 'over';
       syncAll();
-    } else if (batch.length >= BROADCAST_TICKS * 2) {
+    } else if (batch.length >= BROADCAST_TICKS * inputs.length) {
       flush();
     }
   }

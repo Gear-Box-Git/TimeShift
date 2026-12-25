@@ -13,10 +13,11 @@
     <div class="menu-grid">
       <section class="menu-main">
         <h1>Time Shift</h1>
-        <p class="lede">A two-player duel in ten-second rounds. Every round you play comes back as a ghost and fights beside you.</p>
-        <p class="touch-note">Time Shift needs a keyboard. Open it on a computer to play.</p>
+        <p class="lede">A duel in ten-second rounds, against a friend, AI or both. Every round you play comes back as a ghost and fights beside you.</p>
+        <p class="touch-note">Time Shift needs a keyboard and a mouse. Open it on a computer to play.</p>
         <div class="stack">
-          <button id="play-local" class="button primary" type="button">Play on this keyboard</button>
+          <button id="play-solo" class="button primary" type="button">Play against AI</button>
+          <div id="solo-setup"></div>
           <button id="play-lan" class="button" type="button" disabled>Play over LAN</button>
         </div>
         <p id="rejoin-note" class="rejoin-note" hidden>Were you in a LAN match? Choose Play over LAN within 20 seconds to rejoin it.</p>
@@ -34,44 +35,29 @@
       </section>
 
       <section class="controls" aria-label="Controls">
-        <table>
-          <thead>
-            <tr>
-              <td></td>
-              <th scope="col"><span class="shape p1"></span>Player 1</th>
-              <th scope="col"><span class="shape p2"></span>Player 2</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr><th scope="row">Move</th><td><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd></td><td><kbd>↑</kbd><kbd>←</kbd><kbd>↓</kbd><kbd>→</kbd></td></tr>
-            <tr><th scope="row">Fire</th><td><kbd>F</kbd> or <kbd>Space</kbd></td><td><kbd>K</kbd> or <kbd>Enter</kbd></td></tr>
-            <tr><th scope="row">Hold aim</th><td><kbd>G</kbd></td><td><kbd>L</kbd></td></tr>
-          </tbody>
-        </table>
-        <p class="fine">Hold aim to keep facing one way while you move. Over LAN, either layout works.</p>
+        <dl>
+          <dt>Move</dt><dd><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> or <kbd>↑</kbd><kbd>←</kbd><kbd>↓</kbd><kbd>→</kbd></dd>
+          <dt>Aim</dt><dd>Point with the mouse</dd>
+          <dt>Fire</dt><dd>Left mouse button or <kbd>Space</kbd></dd>
+        </dl>
+        <p class="fine">Over LAN you can add AI players while you wait, or for a rematch. It is every player for themselves.</p>
       </section>
     </div>
   </main>
 
   <main id="game" class="game" hidden>
     <header class="hud">
-      <div class="side p1" data-player="0">
-        <span class="score"><b>0</b><i>/5</i></span>
-        <span class="who"><span class="name"><span class="shape p1"></span><span data-name></span></span><span class="ghosts" role="img"></span></span>
-      </div>
+      <div id="sides-left" class="sides"></div>
       <div class="clock"><span id="round"></span><b id="seconds"></b></div>
-      <div class="side p2" data-player="1">
-        <span class="score"><b>0</b><i>/5</i></span>
-        <span class="who"><span class="name"><span class="shape p2"></span><span data-name></span></span><span class="ghosts" role="img"></span></span>
-      </div>
+      <div id="sides-right" class="sides right"></div>
     </header>
     <div id="stage" class="stage"><canvas id="arena" role="img" aria-label="Arena"></canvas></div>
     <footer class="deck">
       <div class="timeline" role="img" aria-label="Round timeline"><div id="progress"></div><div id="kills"></div></div>
       <div class="hints">
-        <span id="hint-left"></span>
+        <span><kbd>WASD</kbd> move</span>
         <span class="hint-mid"><span id="latency"></span><span><kbd>Esc</kbd> <span id="esc-label"></span></span><button id="mute" type="button"><kbd>M</kbd> <span></span></button></span>
-        <span id="hint-right"></span>
+        <span>Mouse aim, click to fire</span>
       </div>
     </footer>
     <div id="overlay" class="overlay" hidden>

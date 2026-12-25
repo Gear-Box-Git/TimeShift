@@ -35,7 +35,7 @@ async function main() {
     console.log(`  On this computer:  http://localhost:${server.port}`);
     for (const address of addresses) console.log(`  On the network:    ${address}`);
     if (addresses.length === 0) console.log('  No network connection found, so only this computer can play.');
-    console.log('\nBoth players open an address above and choose LAN. Press Ctrl+C to stop.');
+    console.log('\nOpen an address above to play alone or over LAN. Press Ctrl+C to stop.');
   } catch (error) {
     if (error.code === 'EADDRINUSE') {
       console.error(`Port ${port} is already in use. Is Time Shift already running?`);

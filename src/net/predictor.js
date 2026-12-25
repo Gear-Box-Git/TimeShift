@@ -1,11 +1,13 @@
 // Client-side prediction. `confirmed` advances only with the host's inputs, so
 // it is always exactly the host's state. `predicted` is a copy of it run ahead
-// with our own inputs and the opponent's last known one, and is rebuilt
+// with our own inputs and the other players' last known ones, and is rebuilt
 // whenever the confirmed state moves.
 //
 // Predictions can be wrong about who gets hit, so they never eliminate anyone,
 // score or end the match: those show up only once confirmed.
-import { cloneState, PHASE, ROUND_TICKS, SCALE, step } from '../sim/index.js';
+import {
+  cloneState, neutralInput, PHASE, releaseButtons, ROUND_TICKS, SCALE, step,
+} from '../sim/index.js';
 
 export const MAX_PREDICTED_TICKS = 30;
 const BLEND_MS = 70; // time constant for absorbing a corrected position
@@ -24,26 +26,26 @@ export function createPredictor(seat, initialState) {
   let blocked = false; // the last tick of a round, with a match point undecided
   let doomed = false; // the prediction has us hit, so our next shots are doubtful
   let furthest = initialState.tick; // the most advanced tick ever predicted
-  let held = [0, 0]; // bytes used by the latest confirmed tick
+  let held = initialState.players.map((_, i) => neutralInput(i)); // inputs used by the latest confirmed tick
   let events = []; // { tick, event }
   let shots = []; // ticks of our shots already announced but not confirmed yet
   let firedAhead = 0; // our shots between the confirmed and the predicted state
-  const inputs = new Map(); // our own bytes from the confirmed tick on
-  const offsets = [{ x: 0, y: 0 }, { x: 0, y: 0 }];
+  const inputs = new Map(); // our own inputs from the confirmed tick on
+  const offsets = initialState.players.map(() => ({ x: 0, y: 0 }));
 
   const isOwnShot = (event) => event.type === 'fire' && event.owner === seat && event.ghostRound === null;
 
   function predictTick() {
     const tick = predicted.tick;
-    const pair = [...held];
+    const everyone = [...held];
     let own = inputs.get(tick);
     for (let t = tick - 1; own === undefined && t >= confirmed.tick; t--) own = inputs.get(t);
-    pair[seat] = own ?? held[seat];
+    everyone[seat] = own ?? held[seat];
 
     const scores = [...predicted.scores];
     const kills = predicted.kills.length;
     const { phaseTick } = predicted;
-    const happened = step(predicted, pair);
+    const happened = step(predicted, everyone);
     const hits = happened.filter((event) => event.type === 'eliminated');
     if (hits.length > 0) {
       for (const { victim } of hits) {
@@ -120,14 +122,15 @@ export function createPredictor(seat, initialState) {
     clearInputs() {
       inputs.clear();
       shots = [];
-      held = [0, 0];
+      held = held.map(releaseButtons);
       furthest = confirmed.tick;
       rebuild = true;
     },
 
-    confirm(first, second) {
+    /** @param used the host's inputs for this tick, one per player */
+    confirm(used) {
       const { tick } = confirmed;
-      held = [first, second];
+      held = used;
       inputs.delete(tick);
       for (const event of step(confirmed, held)) {
         if (isOwnShot(event) && shots.length > 0) shots.shift();
@@ -138,8 +141,8 @@ export function createPredictor(seat, initialState) {
       rebuild = true;
     },
 
-    setInput(tick, byte) {
-      inputs.set(tick, byte);
+    setInput(tick, input) {
+      inputs.set(tick, input);
     },
 
     /** Runs the prediction so that its state.tick is `target`, if it can be. */

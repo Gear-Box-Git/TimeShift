@@ -1,7 +1,7 @@
 {
   "name": "time-shift",
   "version": "1.0.0",
-  "description": "Two-player tactical arena where every round you played comes back as a ghost.",
+  "description": "Tactical arena for people and AI where every round you played comes back as a ghost.",
   "private": true,
   "type": "module",
   "engines": {
