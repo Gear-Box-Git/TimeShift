@@ -187,7 +187,7 @@ test('a drop mid-round pauses, reconnects by itself and goes on from the same st
   }
   time.run(10_000);
   assert.deepEqual(players.map(kindOf), ['playing', 'playing']);
-  assert.deepEqual(players[1].session.view().localPlayers, [1]);
+  assert.deepEqual(players[1].session.view().you, 1);
   assertAgreement();
   for (const player of players) assert.equal(player.session.inspect().corrections, 0);
 });
@@ -374,5 +374,27 @@ test('a latency spike never doubles or loses the sound of our own shot', (t) => 
     time.run(1500);
     assert.ok(count(b, 'fire') > 0);
     assert.equal(count(a, 'fire'), count(b, 'fire'), `after a spike of ${spike} ms`);
+  }
+});
+
+test('AI players join a LAN match, and both clients follow the host exactly', (t) => {
+  const { matchHost, add, assertAgreement } = setup(t, { seed: 11 });
+  const a = add();
+  time.run(500);
+  a.session.configure({ bots: 2, level: 'normal' });
+  time.run(500);
+  assert.deepEqual(a.session.view().status.setup, { bots: 2, level: 'normal' });
+  const b = add();
+  time.run(1000);
+  for (let i = 0; i < 30 && matchHost.mode !== 'over'; i++) {
+    time.run(1000);
+    if (i === 5) b.session.configure({ bots: 1, level: 'easy' }); // must not disturb this match
+    assertAgreement();
+  }
+  assert.equal(matchHost.state.players.length, 4);
+  assert.ok(matchHost.state.round > 1);
+  for (const player of [a, b]) {
+    assert.equal(player.session.inspect().corrections, 0);
+    assert.equal(player.phantomKills, 0);
   }
 });

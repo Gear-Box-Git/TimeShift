@@ -1,27 +1,31 @@
 // The score bar, timeline and key hints around the arena.
-import { MAX_GHOSTS, PHASE, ROUND_TICKS, TICK_RATE } from '../sim/index.js';
+import { MAX_GHOSTS, PHASE, ROUND_TICKS, SCORE_TO_WIN, TICK_RATE } from '../sim/index.js';
 import { playhead, roundTick } from './clock.js';
+import { playerName } from './players.js';
 
 const $ = (id) => document.getElementById(id);
 
-const KEY_HINTS = [
-  '<kbd>WASD</kbd> move &nbsp;<kbd>F</kbd> fire &nbsp;<kbd>G</kbd> hold aim',
-  '<kbd>Arrows</kbd> move &nbsp;<kbd>K</kbd> fire &nbsp;<kbd>L</kbd> hold aim',
-];
-
-export function playerName(player, localPlayers) {
-  if (localPlayers.length !== 1) return `Player ${player + 1}`;
-  return localPlayers[0] === player ? 'You' : 'Opponent';
-}
-
-export function createHud() {
-  const sides = [...document.querySelectorAll('.side')].map((side) => ({
+function createSide(player) {
+  const side = document.createElement('div');
+  side.className = `side p${player + 1}`;
+  side.innerHTML = `
+    <span class="score"><b>0</b><i>/${SCORE_TO_WIN}</i></span>
+    <span class="who">
+      <span class="name"><span class="shape p${player + 1}"></span><span data-name></span></span>
+      <span class="ghosts" role="img"></span>
+    </span>`;
+  return {
+    element: side,
     score: side.querySelector('.score b'),
     name: side.querySelector('[data-name]'),
     ghosts: side.querySelector('.ghosts'),
-  }));
+  };
+}
+
+export function createHud() {
   const clock = document.querySelector('.clock');
   const written = new Map();
+  let sides = [];
 
   // The DOM is only touched when a value changes, not on every frame.
   function write(key, value, apply) {
@@ -31,8 +35,15 @@ export function createHud() {
   }
   const text = (key, element, value) => write(key, value, () => { element.textContent = value; });
 
-  $('hint-left').innerHTML = KEY_HINTS[0];
-  $('hint-right').innerHTML = KEY_HINTS[1];
+  // Seats alternate between the left and the right of the clock.
+  function seat(count) {
+    written.clear();
+    sides = Array.from({ length: count }, (_, player) => createSide(player));
+    const every = (rest) => sides.filter((_, player) => player % 2 === rest).map(({ element }) => element);
+    $('sides-left').replaceChildren(...every(0));
+    $('sides-right').replaceChildren(...every(1));
+    document.querySelector('.hud').classList.toggle('crowded', count > 2);
+  }
 
   function drawGhosts(player, state) {
     const { ghosts, name } = sides[player];
@@ -43,7 +54,10 @@ export function createHud() {
         pip.className = `pip${i < pips.length ? ' on' : ''}${pips[i] === false ? ' spent' : ''}`;
         return pip;
       });
-      ghosts.replaceChildren('Ghosts', ...items);
+      const label = document.createElement('span');
+      label.className = 'ghosts-label';
+      label.textContent = 'Ghosts';
+      ghosts.replaceChildren(label, ...items);
       ghosts.setAttribute('aria-label', `${name.textContent}: ${pips.length} of ${MAX_GHOSTS} ghosts`);
     });
   }
@@ -62,10 +76,12 @@ export function createHud() {
   }
 
   return {
-    update({ state, localPlayers, status }, isLan) {
+    update(view, isLan) {
+      const { state, status } = view;
+      const count = state?.players.length ?? 2;
+      if (count !== sides.length) seat(count);
       sides.forEach((side, player) => {
-        const name = playerName(player, localPlayers);
-        text(`name${player}`, side.name, isLan && localPlayers.length === 1 ? `${name} (P${player + 1})` : name);
+        text(`name${player}`, side.name, playerName(player, view));
         text(`score${player}`, side.score, String(state?.scores[player] ?? 0));
         drawGhosts(player, state);
       });
@@ -77,7 +93,7 @@ export function createHud() {
       drawKills(state);
       const latency = status.latencyMs;
       text('latency', $('latency'), Number.isFinite(latency) ? `Latency ${Math.round(latency)} ms` : '');
-      text('esc', $('esc-label'), isLan ? 'Leave' : 'Pause');
+      text('esc', $('esc-label'), isLan ? 'Menu' : 'Pause');
     },
     setMuted(muted) {
       $('mute').lastElementChild.textContent = muted ? 'Sound off' : 'Sound on';

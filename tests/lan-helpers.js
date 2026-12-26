@@ -1,6 +1,6 @@
 // Shared by the LAN tests: virtual time, an in-memory network, and players.
 import assert from 'node:assert/strict';
-import { hashState, serializeState, INPUT, SCALE } from '../src/sim/index.js';
+import { aimTowards, encodeInput, hashState, serializeState, INPUT, SCALE } from '../src/sim/index.js';
 
 export function createRandom(seed) {
   let value = seed >>> 0;
@@ -115,21 +115,22 @@ export function createMemorySocket(matchHost, network = {}) {
 
 /** Random movement in short bursts, firing often, sometimes hunting the opponent. */
 export function createBot(random) {
-  let byte = 0;
+  let input = 0;
   let left = 0;
   return (state, me) => {
     if (left-- <= 0) {
       left = 3 + Math.floor(random() * 25);
-      byte = Math.floor(random() * 64);
+      input = Math.floor(random() * 65536);
       if (state && random() < 0.6) {
         const a = state.players[me];
         const b = state.players[1 - me];
         const dx = Math.abs(b.x - a.x) < 20 * SCALE ? 0 : Math.sign(b.x - a.x);
         const dy = Math.abs(b.y - a.y) < 20 * SCALE ? 0 : Math.sign(b.y - a.y);
-        byte = [INPUT.LEFT, 0, INPUT.RIGHT][dx + 1] | [INPUT.UP, 0, INPUT.DOWN][dy + 1] | INPUT.FIRE;
+        const buttons = [INPUT.LEFT, 0, INPUT.RIGHT][dx + 1] | [INPUT.UP, 0, INPUT.DOWN][dy + 1] | INPUT.FIRE;
+        input = encodeInput(buttons, aimTowards(b.x - a.x, b.y - a.y));
       }
     }
-    return byte;
+    return input;
   };
 }
 
@@ -138,7 +139,7 @@ export function createPlayer(session, { bot = () => 0, frameMs = 1000 / 60 } = {
   const player = {
     session, bot, events: [], kinds: [], ahead: [], jumps: [], phantomKills: 0, frames: 0,
     frame() {
-      session.update(performance.now(), [player.bot(session.view().state, session.view().localPlayers[0]), 0]);
+      session.update(performance.now(), player.bot(session.view().state, session.view().you));
       const view = session.view();
       player.frames++;
       player.events.push(...session.drainEvents());

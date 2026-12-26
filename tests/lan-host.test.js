@@ -2,7 +2,9 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createMatchHost, RESUME_DELAY_MS, START_DELAY_MS } from '../server/match-host.js';
 import { MAX_FUTURE_TICKS, parseClientMessage, SEAT_HOLD_MS } from '../src/net/protocol.js';
-import { createMatch, deserializeState, hashState, INPUT, SCALE, step, TICK_MS } from '../src/sim/index.js';
+import {
+  AIM_STEPS, createMatch, deserializeState, encodeInput, hashState, INPUT, SCALE, step, TICK_MS,
+} from '../src/sim/index.js';
 
 function setup() {
   let time = 5000;
@@ -16,7 +18,7 @@ function setup() {
     Object.assign(client, connection, {
       say: (message) => connection.receive(JSON.stringify(message)),
       last: (type) => client.inbox.filter((m) => m.t === type).at(-1),
-      /** Every authoritative byte pair received, by tick. */
+      /** Every authoritative input pair received, by tick. */
       stream: () => client.inbox.filter((m) => m.t === 'ticks')
         .flatMap(({ n, i }) => Array.from({ length: i.length / 2 }, (_, k) => [n + k, i[2 * k], i[2 * k + 1]])),
     });
@@ -80,7 +82,7 @@ test('inputs apply on their tick, repeat when missing, and are dropped when late
   const { host, a, advance, input } = startMatch();
   const g = host.timeline;
   input(a, 3, INPUT.UP, INPUT.LEFT);
-  input(a, 3, INPUT.DOWN); // the first byte for a tick stands
+  input(a, 3, INPUT.DOWN); // the first input for a tick stands
   input(a, 8, INPUT.RIGHT);
   a.say({ t: 'input', g: g - 1, n: 5, b: [INPUT.FIRE] }); // from before the timeline
   input(a, MAX_FUTURE_TICKS + 1, INPUT.FIRE);
@@ -89,7 +91,7 @@ test('inputs apply on their tick, repeat when missing, and are dropped when late
   advance(110 * TICK_MS);
   const own = a.stream().map(([, first]) => first);
   assert.deepEqual(own.slice(0, 12), [0, 0, 0, 1, 4, 4, 4, 4, 8, 8, 8, 8]);
-  assert.ok(own.every((byte) => byte !== INPUT.FIRE));
+  assert.ok(own.every((value) => value !== INPUT.FIRE));
   assert.ok(own.length > MAX_FUTURE_TICKS + 5);
 });
 
@@ -139,7 +141,7 @@ test('malformed messages change nothing and never throw', () => {
     '{"t":"ping"}', '{"t":"ping","c":"1"}', '{"t":"ping","c":1e999}', 'x'.repeat(5000), '['.repeat(900),
     ...[
       { n: 1 }, { n: 1, b: [] }, { n: 1, b: 'abc' }, { n: -1, b: [1] }, { n: 1.5, b: [1] },
-      { n: 1, b: [64] }, { n: 1, b: [-1] }, { n: 1, b: [null] }, { n: 1, b: [1.5] }, { n: '1', b: [1] },
+      { n: 1, b: [65536] }, { n: 1, b: [-1] }, { n: 1, b: [null] }, { n: 1, b: [1.5] }, { n: '1', b: [1] },
       { n: 1, b: Array(33).fill(0) }, { n: 1, b: { length: 1, 0: 1 } }, { n: 2 ** 60, b: [1] },
     ].map((fields) => JSON.stringify({ t: 'input', g, ...fields })),
   ];
@@ -248,12 +250,12 @@ test('a reused token replaces the old connection', () => {
 
 test('an idle player lets go of the keys', () => {
   const { a, advance, input } = startMatch();
-  input(a, 0, INPUT.RIGHT);
+  input(a, 0, encodeInput(INPUT.RIGHT, 300));
   advance(START_DELAY_MS + 200);
-  assert.equal(a.stream().at(-1)[1], INPUT.RIGHT);
+  assert.equal(a.stream().at(-1)[1], encodeInput(INPUT.RIGHT, 300));
   a.say({ t: 'idle' });
   advance(100);
-  assert.equal(a.stream().at(-1)[1], 0);
+  assert.equal(a.stream().at(-1)[1], encodeInput(0, 300), 'the aim stays');
 });
 
 test('a rematch needs both votes, once the match is over', () => {
@@ -269,7 +271,7 @@ test('a rematch needs both votes, once the match is over', () => {
     }
     const { x, y } = state.players[0];
     while (next < path.length && x === path[next][0] * SCALE && y === path[next][1] * SCALE) next++;
-    if (next === path.length) return INPUT.DOWN | INPUT.FIRE;
+    if (next === path.length) return encodeInput(INPUT.DOWN | INPUT.FIRE, AIM_STEPS / 4);
     const [toX, toY] = path[next].map((value) => value * SCALE);
     if (x !== toX) return x < toX ? INPUT.RIGHT : INPUT.LEFT;
     return y < toY ? INPUT.DOWN : INPUT.UP;
@@ -364,4 +366,25 @@ test('a host that slept while a seat was held gives that time back', () => {
   join(a.last('hi').token);
   assert.equal(host.mode, 'running');
   assert.equal(b.last('sync').resume, true);
+});
+
+test('either player can add AI, from the next match on', () => {
+  const { host, join, advance } = setup();
+  const a = join();
+  a.say({ t: 'setup', bots: 2, level: 'hard' });
+  assert.deepEqual([a.last('sync').bots, a.last('sync').level], [2, 'hard']);
+  for (const wrong of [{ bots: 3, level: 'hard' }, { bots: -1, level: 'hard' }, { bots: 1, level: 'constructor' }, { bots: 1 }]) {
+    assert.equal(parseClientMessage(JSON.stringify({ t: 'setup', ...wrong })), null);
+  }
+  const b = join();
+  assert.equal(host.state.players.length, 4);
+  assert.equal(host.state.humans, 2);
+  advance(START_DELAY_MS + 6000);
+  assert.ok(host.state.current.slice(2).every((inputs) => new Set(inputs).size > 5), 'the AI plays');
+  const { tick } = host.state;
+  b.say({ t: 'setup', bots: 0, level: 'easy' });
+  assert.equal(a.last('sync').bots, 0);
+  advance(100);
+  assert.equal(host.state.players.length, 4, 'the match goes on as it was');
+  assert.ok(host.state.tick > tick);
 });

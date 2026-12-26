@@ -4,17 +4,15 @@
 // Everything that matters to play is drawn from the state alone, so it stays
 // right when the LAN session rolls back. Only decoration comes from events.
 import {
-  ARENA, COUNTDOWN_TICKS, DIRECTIONS, PHASE, PLAYER_RADIUS, PLAYER_SPEED,
-  PROJECTILE_STEP, PROJECTILE_SUBSTEPS, SCALE,
+  ARENA, COUNTDOWN_TICKS, PHASE, PLAYER_RADIUS, PLAYER_SPEED, PROJECTILE_STEP,
+  PROJECTILE_SUBSTEPS, SCALE, aimAngle, shotVelocity,
 } from '../sim/index.js';
 import { countdownNumber, roundTick } from './clock.js';
+import { COLORS, playerName } from './players.js';
 
 export const ARENA_WIDTH = ARENA.width / SCALE;
 export const ARENA_HEIGHT = ARENA.height / SCALE;
 
-// Amber and blue stay apart in every common form of colour blindness, and
-// player 1 is always round while player 2 is always square.
-const COLORS = ['#ffb22e', '#5cb5ff'];
 const FLOOR = '#17191b';
 const FLOOR_MARK = '#2a2e31';
 const WALL = '#596067';
@@ -35,13 +33,21 @@ const EFFECT_MS = { fire: 90, wallHit: 260, eliminated: 700 };
 const SHAKE_MS = 260;
 const CAPTION_X = ARENA_WIDTH / 2;
 
-const angleOf = (facing) => (facing * Math.PI) / 4;
+const TRIANGLE = [[0, -1.2], [1.15, 0.85], [-1.15, 0.85]];
+const DIAMOND = [[0, -1.25], [1.25, 0], [0, 1.25], [-1.25, 0]];
 
 /** Outline of a player's shape, centred on the origin. */
 function shapePath(ctx, owner, size) {
   ctx.beginPath();
-  if (owner === 0) ctx.arc(0, 0, size, 0, Math.PI * 2);
-  else ctx.rect(-size * 0.9, -size * 0.9, size * 1.8, size * 1.8);
+  if (owner === 0) {
+    ctx.arc(0, 0, size, 0, Math.PI * 2);
+  } else if (owner === 1) {
+    ctx.rect(-size * 0.9, -size * 0.9, size * 1.8, size * 1.8);
+  } else {
+    const corners = owner === 2 ? TRIANGLE : DIAMOND;
+    for (const [x, y] of corners) ctx.lineTo(x * size, y * size);
+    ctx.closePath();
+  }
 }
 
 /**
@@ -52,6 +58,7 @@ export function createRenderer(canvas, { captions = true } = {}) {
   const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
   const backdrop = document.createElement('canvas');
   let effects = [];
+  let spawnMarks = 0; // how many players the backdrop has marks for
   let shakeStart = -Infinity;
 
   /** Sets the size on screen in CSS pixels; the bitmap follows the pixel ratio. */
@@ -79,7 +86,7 @@ export function createRenderer(canvas, { captions = true } = {}) {
       for (let y = 60; y < ARENA_HEIGHT; y += 60) g.fillRect(x - 1, y - 1, 2, 2);
     }
 
-    ARENA.spawns.forEach((spawn, owner) => {
+    ARENA.spawns.slice(0, spawnMarks).forEach((spawn, owner) => {
       g.save();
       g.translate(spawn.x / SCALE, spawn.y / SCALE);
       g.strokeStyle = COLORS[owner];
@@ -122,7 +129,7 @@ export function createRenderer(canvas, { captions = true } = {}) {
 
   function nose(facing, base, tip, halfWidth) {
     ctx.save();
-    ctx.rotate(angleOf(facing));
+    ctx.rotate(aimAngle(facing));
     ctx.beginPath();
     ctx.moveTo(tip, 0);
     ctx.lineTo(base, -halfWidth);
@@ -198,7 +205,7 @@ export function createRenderer(canvas, { captions = true } = {}) {
     const color = COLORS[shot.owner];
     ctx.save();
     ctx.translate(x, y);
-    ctx.rotate(angleOf(shot.facing));
+    ctx.rotate(aimAngle(shot.facing));
     if (length > 0) {
       const gradient = ctx.createLinearGradient(-length, 0, 0, 0);
       gradient.addColorStop(0, `${color}00`);
@@ -285,7 +292,7 @@ export function createRenderer(canvas, { captions = true } = {}) {
     }
   }
 
-  function drawCaptions(state, label) {
+  function drawCaptions(state, label, you) {
     const number = countdownNumber(state);
     if (number !== null) {
       const third = COUNTDOWN_TICKS / 3;
@@ -298,15 +305,19 @@ export function createRenderer(canvas, { captions = true } = {}) {
       text(`Round ${state.round} recorded`, CAPTION_X, 62, 26);
     } else {
       state.kills.filter(({ tick }) => roundTick(state) - tick < SCORE_CAPTION_TICKS)
-        .forEach(({ victim, ghostRound }, line) => {
+        .forEach(({ victim, by, ghostRound }, line) => {
           const how = ghostRound === null ? '' : ` with ghost ${ghostRound}`;
-          text(`${label(1 - victim)} scored${how}`, CAPTION_X, 62 + line * 32, 24, { color: COLORS[1 - victim] });
+          text(`${label(by)} eliminated ${victim === you ? 'you' : label(victim)}${how}`, CAPTION_X, 62 + line * 32, 24, { color: COLORS[by] });
         });
     }
   }
 
   function render(view, nowMs) {
-    const { state, previous, alpha, localPlayers } = view;
+    const { state, previous, alpha } = view;
+    if (state && state.players.length !== spawnMarks) {
+      spawnMarks = state.players.length;
+      drawBackdrop();
+    }
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.fillStyle = FLOOR;
     ctx.fillRect(0, 0, canvas.width, canvas.height);
@@ -354,9 +365,8 @@ export function createRenderer(canvas, { captions = true } = {}) {
       let old = before?.projectiles.find((p) => p.id === shot.id && p.owner === shot.owner && p.facing === shot.facing);
       if (!old && before && shot.age === 1) {
         // Fired this tick: it came from its shooter, one tick of flight back.
-        const [dx, dy] = DIRECTIONS[shot.facing];
-        const back = (SHOT_SPEED * SCALE) / Math.hypot(dx, dy);
-        old = { x: shot.x - dx * back, y: shot.y - dy * back };
+        const [dx, dy] = shotVelocity(shot.facing);
+        old = { x: shot.x - dx, y: shot.y - dy };
       }
       return { shot, at: place(shot, old, MAX_SHOT_STEP) };
     });
@@ -370,9 +380,15 @@ export function createRenderer(canvas, { captions = true } = {}) {
     }
 
     if (!captions) return;
-    const label = (owner) => (localPlayers.length === 1 && localPlayers[0] === owner ? 'You' : `P${owner + 1}`);
+    const label = (owner) => playerName(owner, view);
     for (const { player, at } of players) drawTag(player, at, label(player.owner));
-    drawCaptions(state, label);
+    drawCaptions(state, label, view.you);
+  }
+
+  /** Where a point of the page lies in the arena, in simulation units. */
+  function toArena({ x, y }) {
+    const box = canvas.getBoundingClientRect();
+    return { x: ((x - box.left) / box.width) * ARENA.width, y: ((y - box.top) / box.height) * ARENA.height };
   }
 
   /** Forgets running effects, for a new match. */
@@ -381,5 +397,5 @@ export function createRenderer(canvas, { captions = true } = {}) {
     shakeStart = -Infinity;
   }
 
-  return { resize, addEvents, render, reset };
+  return { resize, addEvents, render, reset, toArena };
 }

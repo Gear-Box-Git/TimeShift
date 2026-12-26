@@ -7,22 +7,28 @@
 //
 // Client to host
 //   join    { token? }        first message; a known token takes its seat back
-//   input   { g, n, b }       input bytes for ticks n, n+1, ...
+//   input   { g, n, b }       inputs for ticks n, n+1, ...
 //   idle    {}                the tab stopped drawing: let go of all keys
 //   desync  {}                please send the full state
 //   ping    { c }             echoed as pong
+//   setup   { bots, level }   AI players from the next match on
 //   rematch {}  leave {}
 //
 // Host to client
 //   hi      { seat, token }
-//   sync    { mode, g, tick, in, votes, match, resume, hold, note, state? }
+//   sync    { mode, g, tick, in, votes, match, resume, hold, note,
+//             bots, level, state? }
 //           the lifecycle message; `tick` is due in `in` ms when mode is running
 //   ticks   { n, i, p, h?, m? }
-//           i: both players' bytes, interleaved, from tick n; p: the host clock
+//           i: every player's inputs, interleaved, from tick n; p: the host clock
 //           in ticks; h: [tick, hash]; m: [tick, how many ms early it arrived]
 //   pong    { c }
 //   full {}  bye { why }      final: do not reconnect
-import { INPUT_MASK } from '../sim/index.js';
+import { LEVELS } from '../ai/bot.js';
+import { INPUT_MASK, MAX_PLAYERS } from '../sim/index.js';
+
+export const LAN_HUMANS = 2;
+export const MAX_LAN_BOTS = MAX_PLAYERS - LAN_HUMANS;
 
 // How long a dropped player's seat is kept, and where their browser keeps its key.
 export const SEAT_HOLD_MS = 20_000;
@@ -39,7 +45,8 @@ const VALIDATORS = {
   join: ({ token }) => token === undefined || (typeof token === 'string' && /^[0-9a-f]{32}$/.test(token)),
   input: ({ g, n, b }) => isCount(g) && isCount(n)
     && Array.isArray(b) && b.length > 0 && b.length <= MAX_INPUT_BATCH
-    && b.every((byte) => isCount(byte) && byte <= INPUT_MASK),
+    && b.every((input) => isCount(input) && input <= INPUT_MASK),
+  setup: ({ bots, level }) => isCount(bots) && bots <= MAX_LAN_BOTS && LEVELS.includes(level),
   ping: ({ c }) => Number.isFinite(c),
   idle: () => true,
   desync: () => true,

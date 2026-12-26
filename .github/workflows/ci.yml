@@ -2,6 +2,7 @@ name: CI
 
 on:
   push:
+    branches: [main]
   pull_request:
 
 permissions:
@@ -26,3 +27,39 @@ jobs:
       - run: npm ci
       - run: npm test
       - run: npm run build
+
+  windows-build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run build:exe
+      - uses: actions/upload-artifact@v7
+        with:
+          name: TimeShift-windows
+          path: dist/TimeShift.exe
+
+  windows-run:
+    needs: windows-build
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - uses: actions/download-artifact@v7
+        with:
+          name: TimeShift-windows
+          path: dist
+      - run: node scripts/smoke-exe.js
+      - run: certutil -hashfile dist/TimeShift.exe SHA256

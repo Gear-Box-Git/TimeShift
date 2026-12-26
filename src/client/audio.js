@@ -69,7 +69,7 @@ export function createAudio() {
 
   const sounds = {
     fire({ owner, ghostRound }) {
-      const pitch = owner === 0 ? 620 : 780;
+      const pitch = [620, 780, 700, 880][owner];
       if (ghostRound === null) tone({ type: 'square', from: pitch, to: 170, duration: 0.11, volume: 0.13 });
       else tone({ type: 'triangle', from: pitch * 0.7, to: 150, duration: 0.09, volume: 0.09 });
     },

@@ -8,7 +8,8 @@ export const ROUND_TICKS = 10 * TICK_RATE;
 export const COUNTDOWN_TICKS = 2 * TICK_RATE;
 export const ROUND_OVER_TICKS = 45;
 
-export const MAX_GHOSTS = 4;
+export const MAX_PLAYERS = 4; // people and AI together
+export const MAX_GHOSTS = 4; // per player
 export const SCORE_TO_WIN = 5;
 
 export const PLAYER_RADIUS = 14 * SCALE;
@@ -19,19 +20,7 @@ export const PROJECTILE_RADIUS = 5 * SCALE;
 // Projectiles advance in sub-steps shorter than any wall or player is thick.
 export const PROJECTILE_SUBSTEPS = 3;
 export const PROJECTILE_STEP = 768; // 9 px per tick, 540 px/s
-export const PROJECTILE_STEP_DIAGONAL = 543;
 export const FIRE_COOLDOWN_TICKS = 24;
-
-// One input frame is one byte.
-export const INPUT = Object.freeze({
-  UP: 1,
-  DOWN: 2,
-  LEFT: 4,
-  RIGHT: 8,
-  FIRE: 16,
-  LOCK: 32, // keep the current aim while moving
-});
-export const INPUT_MASK = 63;
 
 export const PHASE = Object.freeze({
   COUNTDOWN: 'countdown',
@@ -39,8 +28,3 @@ export const PHASE = Object.freeze({
   ROUND_OVER: 'roundOver',
   MATCH_OVER: 'matchOver',
 });
-
-// Facing is an index into this table: 0 = right, then clockwise on screen.
-export const DIRECTIONS = Object.freeze([
-  [1, 0], [1, 1], [0, 1], [-1, 1], [-1, 0], [-1, -1], [0, -1], [1, -1],
-].map(Object.freeze));
