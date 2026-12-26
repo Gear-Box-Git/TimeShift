@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createMatchHost, RESUME_DELAY_MS, START_DELAY_MS } from '../server/match-host.js';
-import { MAX_FUTURE_TICKS, parseClientMessage, SEAT_HOLD_MS } from '../src/net/protocol.js';
+import { MAX_FUTURE_TICKS, parseClientMessage, PROTOCOL_VERSION, SEAT_HOLD_MS } from '../src/net/protocol.js';
 import {
   AIM_STEPS, createMatch, deserializeState, encodeInput, hashState, INPUT, SCALE, step, TICK_MS,
 } from '../src/sim/index.js';
@@ -22,7 +22,7 @@ function setup() {
       stream: () => client.inbox.filter((m) => m.t === 'ticks')
         .flatMap(({ n, i }) => Array.from({ length: i.length / 2 }, (_, k) => [n + k, i[2 * k], i[2 * k + 1]])),
     });
-    client.say({ t: 'join', token });
+    client.say({ t: 'join', v: PROTOCOL_VERSION, name: 'Ann\u0000\n  of the very long name', token });
     return client;
   };
   const advance = (ms, stepMs = 4) => {
@@ -137,7 +137,7 @@ test('malformed messages change nothing and never throw', () => {
   const g = host.timeline;
   const bad = [
     '', '{', 'null', '[]', '7', '"join"', '{}', '{"t":5}', '{"t":"nope"}', '{"t":"__proto__"}',
-    '{"t":"constructor"}', '{"t":"toString"}', '{"t":"join","token":7}', '{"t":"join","token":"x"}',
+    '{"t":"constructor"}', '{"t":"toString"}', '{"t":"join","v":3,"token":7}', '{"t":"join","v":3,"token":"x"}', '{"t":"join"}', '{"t":"join","v":3,"name":5}',
     '{"t":"ping"}', '{"t":"ping","c":"1"}', '{"t":"ping","c":1e999}', 'x'.repeat(5000), '['.repeat(900),
     ...[
       { n: 1 }, { n: 1, b: [] }, { n: 1, b: 'abc' }, { n: -1, b: [1] }, { n: 1.5, b: [1] },
@@ -147,7 +147,7 @@ test('malformed messages change nothing and never throw', () => {
   ];
   for (const text of [...bad, null, undefined, Buffer.from('{}')]) assert.equal(parseClientMessage(text), null, String(text));
   for (const text of bad.slice(0, 15)) a.receive(text);
-  a.say({ t: 'join' }); // already seated
+  a.say({ t: 'join', v: PROTOCOL_VERSION }); // already seated
   a.say({ t: 'rematch' }); // not over
   advance(1000);
   assert.equal(host.mode, 'running');
@@ -305,7 +305,7 @@ test('a kicked client loses its seat at once and is not heard again', () => {
     assert.equal(a.closed, true);
     assert.equal(host.mode, 'waiting');
     assert.equal(b.last('sync').note, 'left');
-    a.say({ t: 'join' });
+    a.say({ t: 'join', v: PROTOCOL_VERSION });
     a.disconnect();
     assert.equal(host.mode, 'waiting');
   }
@@ -314,7 +314,7 @@ test('a kicked client loses its seat at once and is not heard again', () => {
 test('a connection that left cannot join again', () => {
   const { host, a, b, join } = startMatch();
   a.say({ t: 'leave' });
-  a.say({ t: 'join' });
+  a.say({ t: 'join', v: PROTOCOL_VERSION });
   assert.equal(host.mode, 'waiting');
   assert.equal(b.last('sync').mode, 'waiting');
   join();
@@ -387,4 +387,27 @@ test('either player can add AI, from the next match on', () => {
   advance(100);
   assert.equal(host.state.players.length, 4, 'the match goes on as it was');
   assert.ok(host.state.tick > tick);
+});
+
+test('names are cleaned and shared, and other versions are turned away', () => {
+  const { host, join } = setup();
+  const a = join();
+  assert.deepEqual(a.last('sync').names, ['Ann of the very', null]);
+  assert.equal(host.people, 1);
+  const inbox = [];
+  let closed = false;
+  const old = host.connect({ send: (text) => inbox.push(JSON.parse(text)), close: () => { closed = true; } });
+  old.receive(JSON.stringify({ t: 'join', v: PROTOCOL_VERSION - 1 }));
+  assert.equal(inbox.at(-1).why, 'version');
+  assert.ok(closed);
+  assert.equal(host.people, 1);
+});
+
+test('closing the host tells everyone', () => {
+  const { host, a, b } = startMatch();
+  host.close();
+  for (const client of [a, b]) {
+    assert.equal(client.last('bye').why, 'closed');
+    assert.ok(client.closed);
+  }
 });

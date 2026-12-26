@@ -6,7 +6,7 @@
 // early each batch came; from that we know the least lead that would have
 // worked, and steer slowly towards the worst case of the last two seconds.
 import { deserializeState, hashState, PHASE, TICK_MS } from '../sim/index.js';
-import { MAX_INPUT_BATCH, SEAT_TOKEN_KEY } from './protocol.js';
+import { MAX_INPUT_BATCH, PROTOCOL_VERSION, SEAT_TOKEN_KEY } from './protocol.js';
 import { createPredictor, MAX_PREDICTED_TICKS } from './predictor.js';
 
 const SERVICE_MS = 250;
@@ -29,12 +29,14 @@ const WAITING_MESSAGES = {
   expired: 'Your opponent did not come back. Waiting for a new one…',
 };
 const BYE_MESSAGES = {
-  replaced: 'This game was opened in another tab.',
+  replaced: 'You joined this match from another window.',
+  closed: 'The host closed the match.',
+  version: 'The other computer has a different version of Time Shift. Install the same one on both.',
 };
 
 const clock = () => performance.now();
 
-export function createLanSession({ url, storage = null, WebSocketImpl = globalThis.WebSocket }) {
+export function createLanSession({ url, name, storage = null, WebSocketImpl = globalThis.WebSocket }) {
   let socket = null;
   let connectedOnce = false;
   let final = null; // { kind, message } once the session cannot recover
@@ -117,7 +119,7 @@ export function createLanSession({ url, storage = null, WebSocketImpl = globalTh
     const current = (handler) => (event) => { if (socket === opened) handler(event); };
     opened.onopen = current(() => {
       heardAt = clock();
-      send({ t: 'join', token: token ?? undefined });
+      send({ t: 'join', v: PROTOCOL_VERSION, name, token: token ?? undefined });
       ping();
     });
     opened.onmessage = current((event) => {
@@ -154,7 +156,7 @@ export function createLanSession({ url, storage = null, WebSocketImpl = globalTh
     }
     const limit = connectedOnce ? RECONNECT_LIMIT_MS : FIRST_CONNECT_LIMIT_MS;
     if (clock() - lostAt > limit) {
-      finish('ended', connectedOnce ? 'The connection to the host was lost.' : 'Could not reach the host.');
+      finish('ended', connectedOnce ? 'The connection to the host was lost.' : 'Could not reach that match. It may have closed, or a firewall may be blocking it.');
       return;
     }
     clearTimeout(retryTimer);
@@ -206,7 +208,7 @@ export function createLanSession({ url, storage = null, WebSocketImpl = globalTh
       seat = message.seat;
       writeToken(message.token);
     } else if (message.t === 'full') {
-      finish('full', 'This game already has two players.');
+      finish('full', 'This match already has two players.');
     } else if (message.t === 'bye') {
       finish('ended', BYE_MESSAGES[message.why] ?? 'The host ended the game.');
     }
@@ -336,6 +338,7 @@ export function createLanSession({ url, storage = null, WebSocketImpl = globalTh
       latencyMs: roundTrip === null ? null : Math.round(roundTrip),
       rematchVotes: sync ? [...sync.votes] : [false, false],
       setup: sync ? { bots: sync.bots, level: sync.level } : null,
+      names: sync?.names ?? [],
     });
     if (final) return describe(final.kind, final.message);
     if (!sync) {

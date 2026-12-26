@@ -3,9 +3,9 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src ws:; img-src 'self' data:; object-src 'none'; base-uri 'none'">
   <meta name="color-scheme" content="dark">
   <title>Time Shift</title>
-  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%2317191b'/%3E%3Ccircle cx='12' cy='16' r='7' fill='%23ffb22e'/%3E%3Crect x='17' y='10' width='11' height='12' fill='%235cb5ff'/%3E%3C/svg%3E">
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
@@ -14,14 +14,31 @@
       <section class="menu-main">
         <h1>Time Shift</h1>
         <p class="lede">A duel in ten-second rounds, against a friend, AI or both. Every round you play comes back as a ghost and fights beside you.</p>
-        <p class="touch-note">Time Shift needs a keyboard and a mouse. Open it on a computer to play.</p>
-        <div class="stack">
-          <button id="play-solo" class="button primary" type="button">Play against AI</button>
-          <div id="solo-setup"></div>
-          <button id="play-lan" class="button" type="button" disabled>Play over LAN</button>
+        <div id="home">
+          <div class="stack">
+            <button id="play-solo" class="button primary" type="button">Play against AI</button>
+            <div id="solo-setup"></div>
+            <button id="play-lan" class="button" type="button">Multiplayer</button>
+          </div>
+          <div class="menu-foot">
+            <button id="fullscreen" class="link" type="button"></button>
+            <button id="quit" class="link" type="button">Quit</button>
+          </div>
         </div>
-        <p id="rejoin-note" class="rejoin-note" hidden>Were you in a LAN match? Choose Play over LAN within 20 seconds to rejoin it.</p>
-        <div id="lan-note" class="lan-note" aria-live="polite"></div>
+        <div id="multiplayer" hidden>
+          <label class="field"><span>Your name</span><input id="player-name" type="text" autocomplete="off" spellcheck="false"></label>
+          <button id="create-match" class="button primary" type="button">Create a match</button>
+          <h2>Matches on your network</h2>
+          <div id="games" class="stack"></div>
+          <p id="search-note" class="note" aria-live="polite"></p>
+          <details>
+            <summary>Match not in the list?</summary>
+            <p class="note">Check that both computers are on the same network. You can also type in the address that the other computer shows while it waits.</p>
+            <form id="address-form"><input id="address" type="text" aria-label="Address of the match" placeholder="192.168.1.5" autocomplete="off" spellcheck="false"><button class="button" type="submit">Join</button></form>
+          </details>
+          <p id="multiplayer-error" class="error" role="alert"></p>
+          <button id="back" class="link" type="button">Back</button>
+        </div>
       </section>
 
       <figure class="preview"><canvas id="preview" role="img" aria-label="A demonstration match with ghosts"></canvas></figure>
@@ -40,7 +57,7 @@
           <dt>Aim</dt><dd>Point with the mouse</dd>
           <dt>Fire</dt><dd>Left mouse button or <kbd>Space</kbd></dd>
         </dl>
-        <p class="fine">Over LAN you can add AI players while you wait, or for a rematch. It is every player for themselves.</p>
+        <p class="fine">In multiplayer you can add AI players while you wait, or for a rematch. It is every player for themselves.</p>
       </section>
     </div>
   </main>

@@ -2,29 +2,24 @@
 
 An arena shooter in ten-second rounds, against a friend, AI, or both. Every round you play comes back as a ghost that repeats it exactly, shots included, so by round five every opponent brings four of their past selves.
 
-## Quick start
+## Install
 
-You need [Node.js](https://nodejs.org) 20 or later, a keyboard and a mouse.
+Time Shift is a desktop game for 64-bit Windows. Run `TimeShift-Setup.exe`; it installs without questions, starts the game and adds a shortcut. Each CI run on `main` attaches a tested installer.
 
-```sh
-npm install
-npm start
-```
+The installer is not signed, so Windows SmartScreen may warn: choose **More info**, then **Run anyway**.
 
-Open <http://localhost:3000>.
+## Play
 
 - **Alone:** choose one to three AI players and their skill, then **Play against AI**.
-- **Two computers:** both choose **Play over LAN**. The second computer opens the network address that `npm start` prints. If it cannot connect, allow Node.js (TCP port 3000) through the host's firewall and check that both are on the same network. Either player can add up to two AI players while waiting, from the Escape menu, or before a rematch; they join with the next match.
+- **With a friend on the same network:** both computers need the game. Both choose **Multiplayer**; one chooses **Create a match**, the other clicks it in the list. Up to two AI players can be added while waiting, from the Escape menu, or before a rematch; they join with the next match.
 
-### Windows program
+F11 or Alt+Enter switches between full screen and a window.
 
-`TimeShift.exe` plays both modes without Node.js. Double-click it and keep its text window open while you play. For LAN play, only one computer needs it; the other opens the address it shows in a browser. If Windows asks, allow access on private networks.
+### The match is not in the list
 
-The program is not signed, so Windows SmartScreen may warn the first time: choose **More info**, then **Run anyway**. Each CI run attaches a tested build, and `npm run build:exe` makes one.
-
-### Another port
-
-To use another port with `npm start`, run `PORT=3001 npm start` (in PowerShell: `$env:PORT=3001; npm start`).
+- On the computer that created the match, Windows asks once about network access: choose **Allow**. If that was missed, allow **Time Shift** under *Allow an app through Windows Firewall*, for the type of network you are on.
+- Both computers must be on the same network and have the same version of the game. Guest Wi-Fi often keeps computers apart.
+- Under **Match not in the list?**, type the address that the waiting screen shows on the other computer. This helps on networks that block the search.
 
 ## Controls
 
@@ -46,11 +41,14 @@ M mutes the sound. Escape pauses a solo match, or opens the match menu over LAN.
 
 ## Development
 
+You need [Node.js](https://nodejs.org) 22.12 or later. Run `npm install` first.
+
 | Command | What it does |
 | --- | --- |
-| `npm test` | Runs all tests |
-| `npm run build` | Writes `dist/time-shift.html`, one file that plays against AI without a server |
-| `npm run build:exe` | Writes `dist/TimeShift.exe` for 64-bit Windows, from any system. Needs Node.js 22 and internet access |
+| `npm start` | Starts the game from the source, on any system |
+| `npm test` | Runs the tests of the simulation, AI and networking |
+| `npm run test:app` | Plays two copies of the app against each other. Add `-- <path>` to test an installed one |
+| `npm run build` | Writes `dist/TimeShift-Setup.exe`. Run it on Windows |
 | `node scripts/balance.js` | Plays AI matches and prints how they went. Run it after changing the arena, the tuning or the AI |
 
 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) describes how the code is organised.

@@ -1,6 +1,7 @@
 // Wires menu, session, input, renderer, HUD and sound together.
 import { DEFAULT_LEVEL, LEVELS } from '../ai/bot.js';
-import { MAX_LAN_BOTS, SEAT_HOLD_MS, SEAT_TOKEN_KEY } from '../net/protocol.js';
+import { createLanSession } from '../net/lan-session.js';
+import { MAX_LAN_BOTS } from '../net/protocol.js';
 import {
   MAX_PLAYERS, PHASE, SCALE, aimOf, aimTowards, encodeInput, neutralInput,
 } from '../sim/index.js';
@@ -9,6 +10,7 @@ import { countdownNumber } from './clock.js';
 import { createDemo } from './demo.js';
 import { createHud } from './hud.js';
 import { createInput, isGameKey } from './input.js';
+import { createMultiplayer } from './multiplayer.js';
 import { playerName } from './players.js';
 import { ARENA_HEIGHT, ARENA_WIDTH, createRenderer } from './renderer.js';
 import { createSoloSession } from './solo-session.js';
@@ -30,14 +32,13 @@ const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
 let demo = createDemo();
 let session = null; // null while the menu is open
 let isLan = false;
+let hosting = null; // { visible, addresses } while this computer hosts the match
 let escOpen = false; // the pause panel in a solo match, the match menu on LAN
 let aim = null; // kept while the mouse is somewhere it cannot aim
 let soloSetup = { bots: 1, level: DEFAULT_LEVEL };
 let matchOverSince = null;
 let lastCountdown = null;
-let lanAddresses = [];
-let noteTurn = 0; // identifies the latest writer of the LAN note
-let launch = 0; // identifies the latest start, so a slow LAN import cannot revive an old one
+let launch = 0; // identifies the latest start, so a slow one cannot revive an old one
 
 window.__timeShift = { get session() { return session; } };
 
@@ -64,33 +65,35 @@ function startSolo() {
   openGame(createSoloSession(soloSetup), false);
 }
 
-function sessionStore() {
+// Lets a player whose game crashed take their seat back.
+function seatStorage() {
   try {
-    const store = window.sessionStorage;
-    store.getItem('');
-    return store;
+    return window.localStorage;
   } catch {
-    const values = new Map();
-    return {
-      getItem: (key) => values.get(key) ?? null,
-      setItem: (key, value) => { values.set(key, String(value)); },
-      removeItem: (key) => { values.delete(key); },
-    };
+    return null;
   }
 }
 
-async function startLan() {
+function joinMatch(url, name) {
+  launch++;
+  multiplayer.close();
+  openGame(createLanSession({ url, name, storage: seatStorage() }), true);
+}
+
+async function hostMatch(name) {
   const id = ++launch;
+  multiplayer.showError('');
   try {
-    const { createLanSession } = await import('../net/lan-session.js');
-    if (id !== launch) return;
-    const scheme = window.location.protocol === 'https:' ? 'wss' : 'ws';
-    openGame(createLanSession({ url: `${scheme}://${window.location.host}/ws`, storage: sessionStore() }), true);
+    const started = await window.desktop.startHost(name);
+    if (id !== launch) {
+      window.desktop.stopHost();
+      return;
+    }
+    hosting = started;
+    joinMatch(`ws://127.0.0.1:${started.port}/ws`, name);
   } catch (error) {
     console.error(error);
-    if (id !== launch) return;
-    noteTurn++;
-    $('lan-note').textContent = 'LAN play could not start. Reload the page and try again.';
+    if (id === launch) multiplayer.showError('The match could not be created. Restart the game and try again.');
   }
 }
 
@@ -104,11 +107,21 @@ function openMenu() {
   previewRenderer.reset();
   $('game').hidden = true;
   $('menu').hidden = false;
-  $('rejoin-note').hidden = true;
+  if (hosting) window.desktop.stopHost();
+  hosting = null;
   layout();
   waitForQuiet();
-  checkLan();
-  $(isLan ? 'play-lan' : 'play-solo').focus();
+  showScreen(isLan ? 'multiplayer' : 'home');
+}
+
+/** Switches between the parts of the menu. */
+function showScreen(name) {
+  launch++; // whatever was starting is no longer wanted
+  $('home').hidden = name !== 'home';
+  $('multiplayer').hidden = name !== 'multiplayer';
+  if (name === 'multiplayer') multiplayer.open();
+  else multiplayer.close();
+  $(name === 'home' ? (isLan ? 'play-lan' : 'play-solo') : 'create-match').focus();
 }
 
 function setEscOpen(open) {
@@ -179,50 +192,11 @@ function matchPicker({ status }) {
 }
 const setupKey = ({ status }) => (status.setup ? `${status.setup.bots}${status.setup.level}` : '');
 
-// ---- LAN availability ------------------------------------------------------
-
-function addressList() {
-  return lanAddresses.map((address) => {
-    const line = document.createElement('span');
-    line.className = 'address';
-    line.textContent = address.replace(/^http:\/\//, '');
-    return line;
-  });
-}
-
-async function checkLan() {
-  const note = $('lan-note');
-  const turn = ++noteTurn;
-  try {
-    if (globalThis.TIME_SHIFT_STANDALONE) throw new Error('No server behind a standalone page');
-    const response = await fetch('/api/info', { cache: 'no-store' });
-    if (!response.ok) throw new Error(`HTTP ${response.status}`);
-    const { addresses } = await response.json();
-    if (turn !== noteTurn) return;
-    lanAddresses = addresses.filter((address) => typeof address === 'string');
-    $('play-lan').disabled = false;
-    if (lanAddresses.length > 0) note.replaceChildren('On the other computer, open', ...addressList());
-    else note.textContent = 'No network connection found. Connect to a network to play from another computer.';
-  } catch {
-    if (turn !== noteTurn) return;
-    const command = document.createElement('kbd');
-    command.textContent = 'npm start';
-    note.replaceChildren('LAN play needs TimeShift.exe, or ', command, ' in the project folder.');
-  }
-}
-
-/** After a reload in the middle of a LAN match, says how to get back in. */
-function offerRejoin() {
-  if (globalThis.TIME_SHIFT_STANDALONE || !sessionStore().getItem(SEAT_TOKEN_KEY)) return;
-  $('rejoin-note').hidden = false;
-  setTimeout(() => { $('rejoin-note').hidden = true; }, SEAT_HOLD_MS);
-}
-
 // ---- Overlay ---------------------------------------------------------------
 
 const STATUS_TITLES = {
   connecting: 'Connecting',
-  waiting: 'Waiting for an opponent',
+  waiting: 'Waiting for a player',
   paused: 'Opponent disconnected',
   reconnecting: 'Connection lost',
   resuming: 'Resuming',
@@ -281,19 +255,31 @@ function matchOverPanel(view) {
   };
 }
 
+/** How the other player gets into the match hosted here. */
+function hostHelp() {
+  const address = hosting.addresses.length > 0 ? paragraph(`Address of this match: ${hosting.addresses.join(' or ')}`) : null;
+  if (address) address.className = 'address-line';
+  return [
+    paragraph(hosting.visible
+      ? 'On the other computer, open Time Shift and choose Multiplayer. This match is in the list.'
+      : 'This match cannot show itself on the network. The other player has to type in its address.'),
+    paragraph('If Windows asks about network access, choose Allow.'),
+    ...(address ? [address] : []),
+  ];
+}
+
 /** Which panel covers the arena right now, or null during play. */
 function currentPanel(view, nowMs) {
   const { kind, message } = view.status;
   if (escOpen && (kind !== 'playing' || view.state?.phase === PHASE.MATCH_OVER)) setEscOpen(false);
   if (kind !== 'playing') {
-    const showAddresses = kind === 'waiting' && lanAddresses.length > 0;
     return {
       key: `status:${kind}:${kind === 'waiting' ? setupKey(view) : ''}`,
       detail: message, // may count down, so it is refreshed without rebuilding the buttons
       title: [STATUS_TITLES[kind] ?? 'Please wait'],
       body: () => [
         paragraph(message),
-        ...(showAddresses ? [paragraph('On the other computer, open'), ...addressList()] : []),
+        ...(kind === 'waiting' && hosting ? hostHelp() : []),
         ...(kind === 'waiting' ? matchPicker(view) : []),
       ],
       buttons: [{ label: kind === 'full' || kind === 'ended' ? 'Back to menu' : 'Leave', key: 'Esc', action: openMenu }],
@@ -313,7 +299,11 @@ function currentPanel(view, nowMs) {
     key: `esc:${isLan ? setupKey(view) : ''}`,
     title: [isLan ? 'Match menu' : 'Paused'],
     body: () => (isLan
-      ? [paragraph('The round keeps running while this is open. Changes to the AI players start with the next match.'), ...matchPicker(view)]
+      ? [
+        paragraph(`The round keeps running while this is open.${hosting ? ' You host this match, so leaving ends it.' : ''}`),
+        paragraph('Changes to the AI players start with the next match.'),
+        ...matchPicker(view),
+      ]
       : [paragraph('The round is frozen where you left it.')]),
     buttons: [
       { label: isLan ? 'Keep playing' : 'Resume', key: 'Esc', action: resume, primary: true, focus: true },
@@ -376,7 +366,8 @@ function showPanel(next) {
 
 // Menu only: in a panel, an arrow is more likely a player still moving.
 function moveFocus(event) {
-  const buttons = [...document.querySelectorAll('#menu .button:not(:disabled)')];
+  const buttons = [...document.querySelectorAll('#menu .button:not(:disabled)')].filter((button) => button.offsetParent);
+  if (buttons.length === 0) return;
   event.preventDefault();
   const step = event.code === 'ArrowDown' ? 1 : -1;
   const index = buttons.indexOf(document.activeElement);
@@ -400,6 +391,10 @@ window.addEventListener('keyup', (event) => {
 });
 window.addEventListener('keydown', (event) => {
   audio.unlock();
+  if (event.target.matches?.('input')) {
+    if (event.code === 'Escape') event.target.blur();
+    return;
+  }
   if (event.ctrlKey || event.metaKey || event.altKey) return;
   if (isStrayPress(event)) {
     event.preventDefault();
@@ -409,7 +404,9 @@ window.addEventListener('keydown', (event) => {
   if (event.repeat) return;
   if (event.code === 'KeyM') {
     toggleMute();
-  } else if (event.code === 'Escape' && session) {
+  } else if (event.code === 'Escape' && !session) {
+    if (!$('multiplayer').hidden) showScreen('home');
+  } else if (event.code === 'Escape') {
     event.preventDefault();
     if (panel) {
       // An Escape meant to pause must not leave through a panel that just appeared.
@@ -499,7 +496,29 @@ function frame(nowMs) {
 }
 
 $('play-solo').addEventListener('click', startSolo);
-$('play-lan').addEventListener('click', startLan);
+$('play-lan').addEventListener('click', () => {
+  isLan = true;
+  showScreen('multiplayer');
+});
+$('back').addEventListener('click', () => showScreen('home'));
+$('quit').addEventListener('click', () => window.desktop.quit());
+
+let fullscreen = false;
+function showFullscreen(value) {
+  fullscreen = value;
+  $('fullscreen').textContent = value ? 'Play in a window' : 'Play full screen';
+}
+$('fullscreen').addEventListener('click', () => window.desktop.setFullscreen(!fullscreen));
+window.desktop.onFullscreen(showFullscreen);
+
+const multiplayer = createMultiplayer({ host: hostMatch, join: joinMatch });
+window.desktop.info().then((info) => {
+  multiplayer.suggestName(info.name);
+  showFullscreen(info.fullscreen);
+});
+// Closing the window leaves the match at once, instead of making the other player wait.
+window.addEventListener('pagehide', () => session?.destroy());
+
 $('mute').addEventListener('click', (event) => {
   toggleMute();
   event.currentTarget.blur(); // or Space would press it again
@@ -509,6 +528,5 @@ window.addEventListener('resize', layout);
 new ResizeObserver(layout).observe($('stage')); // its height also depends on the score bar
 drawSoloPicker();
 layout();
-checkLan();
-offerRejoin();
+$('play-solo').focus();
 requestAnimationFrame(frame);
