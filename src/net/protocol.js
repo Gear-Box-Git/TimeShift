@@ -6,7 +6,7 @@
 // or stalling begins a new one, which voids inputs that were still on their way.
 //
 // Client to host
-//   join    { token? }        first message; a known token takes its seat back
+//   join    { v, name?, token? }  first message; a known token takes its seat back
 //   input   { g, n, b }       inputs for ticks n, n+1, ...
 //   idle    {}                the tab stopped drawing: let go of all keys
 //   desync  {}                please send the full state
@@ -17,7 +17,7 @@
 // Host to client
 //   hi      { seat, token }
 //   sync    { mode, g, tick, in, votes, match, resume, hold, note,
-//             bots, level, state? }
+//             bots, level, names, state? }
 //           the lifecycle message; `tick` is due in `in` ms when mode is running
 //   ticks   { n, i, p, h?, m? }
 //           i: every player's inputs, interleaved, from tick n; p: the host clock
@@ -26,6 +26,12 @@
 //   full {}  bye { why }      final: do not reconnect
 import { LEVELS } from '../ai/bot.js';
 import { INPUT_MASK, MAX_PLAYERS } from '../sim/index.js';
+
+// Raise it with any change to the messages or the simulation: both computers must agree.
+export const PROTOCOL_VERSION = 3;
+export const APP_ORIGIN = 'timeshift://game';
+export const DEFAULT_PORT = 47600; // TCP for matches, UDP for finding them
+export const MAX_NAME_LENGTH = 16;
 
 export const LAN_HUMANS = 2;
 export const MAX_LAN_BOTS = MAX_PLAYERS - LAN_HUMANS;
@@ -39,10 +45,18 @@ export const MAX_INPUT_BATCH = 32;
 // Inputs further ahead of the host than this are refused.
 export const MAX_FUTURE_TICKS = 90;
 
+/** A name fit to show: no control or invisible characters, not too long. */
+export function cleanName(name) {
+  const visible = String(name ?? '').replace(/[\p{C}\p{Z}]+/gu, ' ').trim();
+  return [...visible].slice(0, MAX_NAME_LENGTH).join('').trim();
+}
+
 const isCount = (value) => Number.isSafeInteger(value) && value >= 0;
 
 const VALIDATORS = {
-  join: ({ token }) => token === undefined || (typeof token === 'string' && /^[0-9a-f]{32}$/.test(token)),
+  join: ({ v, name, token }) => isCount(v)
+    && (name === undefined || typeof name === 'string')
+    && (token === undefined || (typeof token === 'string' && /^[0-9a-f]{32}$/.test(token))),
   input: ({ g, n, b }) => isCount(g) && isCount(n)
     && Array.isArray(b) && b.length > 0 && b.length <= MAX_INPUT_BATCH
     && b.every((input) => isCount(input) && input <= INPUT_MASK),

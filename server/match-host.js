@@ -5,7 +5,9 @@ import { createBot, DEFAULT_LEVEL } from '../src/ai/bot.js';
 import {
   createMatch, hashState, neutralInput, PHASE, releaseButtons, serializeState, step, TICK_MS,
 } from '../src/sim/index.js';
-import { LAN_HUMANS, MAX_FUTURE_TICKS, parseClientMessage, SEAT_HOLD_MS } from '../src/net/protocol.js';
+import {
+  cleanName, LAN_HUMANS, MAX_FUTURE_TICKS, parseClientMessage, PROTOCOL_VERSION, SEAT_HOLD_MS,
+} from '../src/net/protocol.js';
 
 // How long one seat may keep a match paused in total. Enough for a full hold and
 // a second drop, but nobody can stall a match by coming back every 19 seconds.
@@ -81,6 +83,7 @@ export function createMatchHost({
       t: 'sync', mode, g: timeline, match, resume, note,
       votes: [...votes],
       ...setup,
+      names: seats.map((s) => s?.name ?? null),
       tick: state ? state.tick : 0,
       in: mode === 'running' ? dueTime(state.tick) - now() : 0,
       hold: mode === 'paused' && other && !other.connection ? Math.max(0, other.deadline - now()) : 0,
@@ -165,7 +168,12 @@ export function createMatchHost({
     }
   }
 
-  function join(connection, token) {
+  function join(connection, { v, token, name }) {
+    if (v !== PROTOCOL_VERSION) {
+      send(connection, { t: 'bye', why: 'version' });
+      connection.transport.close();
+      return;
+    }
     const findKnown = () => token && seats.find((seat) => seat && seat.token === token);
     const old = findKnown()?.connection;
     if (old) {
@@ -191,7 +199,7 @@ export function createMatchHost({
       return;
     }
     const seat = {
-      index, token: createToken(), connection: null, lastStateAt: -Infinity,
+      index, name: cleanName(name) || `Player ${index + 1}`, token: createToken(), connection: null, lastStateAt: -Infinity,
       inputs: new Map(), // tick -> input, for ticks not simulated yet
       held: neutralInput(index), // used by the latest tick
       margin: null,
@@ -227,7 +235,7 @@ export function createMatchHost({
     if (message.t === 'ping') {
       send(connection, { t: 'pong', c: message.c });
     } else if (!seat) {
-      if (message.t === 'join') join(connection, message.token);
+      if (message.t === 'join') join(connection, message);
     } else if (message.t === 'input') {
       receiveInput(seat, message);
     } else if (message.t === 'idle') {
@@ -335,6 +343,16 @@ export function createMatchHost({
       while (mode === 'running' && time >= dueTime(state.tick)) tick();
     },
 
+    /** Ends everything for everyone. */
+    close() {
+      for (const seat of seats) {
+        if (!seat?.connection) continue;
+        send(seat.connection, { t: 'bye', why: 'closed' });
+        seat.connection.transport.close();
+      }
+    },
+
+    get people() { return seats.filter(Boolean).length; },
     get mode() { return mode; },
     get state() { return state; },
     get match() { return match; },

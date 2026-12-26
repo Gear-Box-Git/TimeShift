@@ -15,7 +15,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        node: [20, 22]
+        node: [22, 24]
     steps:
       - uses: actions/checkout@v7
         with:
@@ -26,11 +26,10 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm test
-      - run: npm run build
 
-  windows-build:
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
         with:
@@ -40,26 +39,27 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
-      - run: npm run build:exe
+      - run: npm run build
+      - name: Install it like a player would
+        run: |
+          Start-Process dist/TimeShift-Setup.exe -ArgumentList '/S' -Wait
+          $program = Get-ChildItem "$env:LOCALAPPDATA/Programs" -Recurse -Filter 'Time Shift.exe' | Select-Object -First 1
+          if (-not $program) { throw 'The installer left no program behind' }
+          "PROGRAM=$($program.FullName)" >> $env:GITHUB_ENV
+          certutil -hashfile dist/TimeShift-Setup.exe SHA256
+      - name: Play two installed copies against each other
+        run: |
+          New-Item -ItemType Directory screenshots | Out-Null
+          node scripts/test-app.js "$env:PROGRAM"
+        env:
+          SCREENSHOTS: screenshots
       - uses: actions/upload-artifact@v7
         with:
-          name: TimeShift-windows
-          path: dist/TimeShift.exe
-
-  windows-run:
-    needs: windows-build
-    runs-on: windows-latest
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@v7
+          name: TimeShift-Setup
+          path: dist/TimeShift-Setup.exe
+      - uses: actions/upload-artifact@v7
+        if: always()
         with:
-          persist-credentials: false
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 22
-      - uses: actions/download-artifact@v7
-        with:
-          name: TimeShift-windows
-          path: dist
-      - run: node scripts/smoke-exe.js
-      - run: certutil -hashfile dist/TimeShift.exe SHA256
+          name: screenshots
+          path: screenshots
+          if-no-files-found: ignore

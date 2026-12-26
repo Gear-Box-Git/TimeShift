@@ -1,23 +1,55 @@
 {
   "name": "time-shift",
-  "version": "1.0.0",
+  "version": "2.0.0",
   "description": "Tactical arena for people and AI where every round you played comes back as a ghost.",
   "private": true,
   "type": "module",
   "engines": {
-    "node": ">=20"
+    "node": ">=22.12"
   },
   "scripts": {
-    "start": "node server/index.js",
+    "start": "electron .",
     "test": "node --test tests/*.test.js",
-    "build": "node scripts/build-standalone.js",
-    "build:exe": "node scripts/build-exe.js"
-  },
-  "devDependencies": {
-    "esbuild": "^0.28.2",
-    "resedit": "^3.1.1"
+    "test:app": "node scripts/test-app.js",
+    "build": "electron-builder --win --x64 --publish never"
   },
   "dependencies": {
     "ws": "^8.23.4"
+  },
+  "devDependencies": {
+    "electron": "^45.8.2",
+    "electron-builder": "^26.18.0",
+    "playwright-core": "^1.66.1"
+  },
+  "main": "desktop/main.js",
+  "author": "Gear-Box-Git",
+  "productName": "Time Shift",
+  "build": {
+    "appId": "io.github.gear-box-git.timeshift",
+    "files": [
+      "index.html",
+      "style.css",
+      "src/**",
+      "server/**",
+      "desktop/**",
+      "assets/**"
+    ],
+    "directories": {
+      "output": "dist"
+    },
+    "electronLanguages": [
+      "en-US"
+    ],
+    "npmRebuild": false,
+    "win": {
+      "target": "nsis",
+      "icon": "assets/icon.ico"
+    },
+    "nsis": {
+      "oneClick": true,
+      "perMachine": false,
+      "artifactName": "TimeShift-Setup.${ext}",
+      "shortcutName": "Time Shift"
+    }
   }
 }

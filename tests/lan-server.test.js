@@ -1,13 +1,13 @@
 // The real server and real WebSockets, in real time.
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import http from 'node:http';
 import net from 'node:net';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 import { WebSocket } from 'ws';
-import { startServer } from '../server/index.js';
+import { startServer } from '../server/host.js';
 import { createMatchHost } from '../server/match-host.js';
+import { APP_ORIGIN, PROTOCOL_VERSION } from '../src/net/protocol.js';
 import { createLanSession } from '../src/net/lan-session.js';
 import { createBot, createLink, createPlayer, createRandom, snapshot, watchHost } from './lan-helpers.js';
 
@@ -20,6 +20,8 @@ async function until(condition, what, limit = 8000) {
     await sleep(5);
   }
 }
+
+const JOIN = JSON.stringify({ t: 'join', v: PROTOCOL_VERSION });
 
 /** WebSocket with added latency and jitter in both directions. */
 function createSlowSocket(network) {
@@ -45,38 +47,6 @@ function createSlowSocket(network) {
   };
 }
 
-function request(port, path, options = {}) {
-  return new Promise((resolve, reject) => {
-    // http.request sends the path as written; fetch would tidy up the dots.
-    const req = http.request({ port, path, ...options }, (response) => {
-      let body = '';
-      response.on('data', (chunk) => { body += chunk; });
-      response.on('end', () => resolve({ status: response.statusCode, headers: response.headers, body }));
-    });
-    req.on('error', reject);
-    req.end();
-  });
-}
-
-test('serves the game and nothing else', async (t) => {
-  const server = await startServer({ port: 0 });
-  t.after(() => server.close());
-  const script = await request(server.port, '/src/sim/index.js?v=1');
-  assert.equal(script.status, 200);
-  assert.match(script.headers['content-type'], /^text\/javascript/);
-  assert.equal(script.headers['cache-control'], 'no-cache');
-  assert.match(script.body, /export/);
-  for (const path of [
-    '/package.json', '/server/index.js', '/src/../package.json', '/src/%2e%2e/package.json',
-    '/src/..%2fpackage.json', '/src/..%5cpackage.json', '/src/%00.js', '/src/%zz', '/src', '/src/',
-    '/.git/config', '//etc/passwd', '/src/sim/none.js', '/docs/ARCHITECTURE.md',
-  ]) assert.equal((await request(server.port, path)).status, 404, path);
-  assert.equal((await request(server.port, '/', { method: 'POST' })).status, 405);
-  const info = JSON.parse((await request(server.port, '/api/info')).body);
-  assert.ok(Array.isArray(info.addresses));
-  for (const address of info.addresses) assert.match(address, new RegExp(`^http://[\\d.]+:${server.port}$`));
-});
-
 test('refuses other origins and oversized messages, and survives rubbish', async (t) => {
   const server = await startServer({ port: 0 });
   t.after(() => server.close());
@@ -85,31 +55,18 @@ test('refuses other origins and oversized messages, and survives rubbish', async
     socket.on('open', () => resolve(socket));
     socket.on('error', () => resolve(null));
   });
-  for (const origin of ['http://evil.example', 'null', `http://localhost:${server.port + 1}`]) {
+  for (const origin of ['http://evil.example', 'null', `http://localhost:${server.port}`, 'timeshift://other']) {
     assert.equal(await open(origin), null, origin);
   }
   assert.equal(await open(undefined, '/other'), null);
-  const socket = await open(`http://localhost:${server.port}`);
+  const socket = await open(APP_ORIGIN);
   assert.ok(socket);
   socket.send('{oops');
   socket.send(Buffer.from([1, 2, 3]));
   const closed = new Promise((resolve) => { socket.on('close', resolve); });
   socket.send('x'.repeat(5000));
   assert.equal(await closed, 1009);
-  assert.equal((await request(server.port, '/api/info')).status, 200);
-});
-
-test('says so when the port is taken', async (t) => {
-  const server = await startServer({ port: 0 });
-  t.after(() => server.close());
-  const child = spawn(process.execPath, [fileURLToPath(new URL('../server/index.js', import.meta.url))], {
-    env: { ...process.env, PORT: String(server.port) },
-  });
-  let output = '';
-  child.stderr.on('data', (chunk) => { output += chunk; });
-  const code = await new Promise((resolve) => { child.on('close', resolve); });
-  assert.equal(code, 1);
-  assert.match(output, new RegExp(`Port ${server.port} is already in use`));
+  assert.equal((await fetch(`http://localhost:${server.port}/`)).status, 426);
 });
 
 test('idle sockets cannot keep a dropped player out', async (t) => {
@@ -125,7 +82,7 @@ test('idle sockets cannot keep a dropped player out', async (t) => {
       const message = JSON.parse(data);
       if (message.t === 'hi') resolve(message);
     });
-    socket.send(JSON.stringify({ t: 'join', token }));
+    socket.send(JSON.stringify({ t: 'join', v: PROTOCOL_VERSION, token }));
   });
   const a = await open();
   const { token } = await hello(a);
@@ -155,15 +112,14 @@ test('a client that ignores the close is cut off', async (t) => {
   socket.write('GET /ws HTTP/1.1\r\nHost: x\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n'
     + 'Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n');
   await sleep(100);
-  say('{"t":"join"}');
+  say(JOIN);
   const kickedAt = performance.now();
   for (let i = 0; i < 30; i++) say('{');
   assert.ok(await closed - kickedAt < 2000);
 });
 
 test('a host that froze for three seconds keeps both players', async (t) => {
-  const child = spawn(process.execPath, [fileURLToPath(new URL('../server/index.js', import.meta.url))], {
-    env: { ...process.env, PORT: '0' },
+  const child = spawn(process.execPath, [fileURLToPath(new URL('./host-process.js', import.meta.url))], {
   });
   t.after(() => child.kill('SIGKILL'));
   let output = '';
@@ -173,7 +129,7 @@ test('a host that froze for three seconds keeps both players', async (t) => {
   const modes = [];
   const players = [0, 1].map(() => {
     const socket = new WebSocket(`ws://localhost:${port}/ws`);
-    socket.on('open', () => socket.send('{"t":"join"}'));
+    socket.on('open', () => socket.send(JOIN));
     socket.on('message', (data) => {
       const message = JSON.parse(data);
       if (message.t === 'sync') modes.push(message.mode);
